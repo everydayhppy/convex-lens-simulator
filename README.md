@@ -62,6 +62,10 @@
 7. 空格：光路图总开关；1/2/3：分别开关三条光线；N：法线；G：辅助线；S：换光源；P：预览。
 8. F11：全屏；Esc：退出全屏；R：重置；Ctrl+C：复制图像。
 
+## Android 版
+
+安卓版源码位于 [`android/`](android/)：界面与 Windows 版 v1.3.1 一致（WebView + Canvas 2D），横屏、离线运行。构建与调试见 [android/README.md](android/README.md)。
+
 ## 下载
 
 预编译的 Windows 64 位版本见 [Releases](https://github.com/everydayhppy/convex-lens-simulator/releases/latest)。

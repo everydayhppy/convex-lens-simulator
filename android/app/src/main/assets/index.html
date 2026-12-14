@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f6f8fb">
+<title>凸透镜成像模拟器</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0b1220;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #scene {
+    display: block;
+    background: #f6f8fb;
+    touch-action: none;
+    outline: none;
+  }
+  #helpModal {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: rgba(15, 23, 42, 0.45);
+  }
+  #helpModal .card {
+    width: 100%;
+    max-width: 760px;
+    max-height: 90vh;
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 22px 26px;
+    border-radius: 16px;
+    background: #ffffff;
+    color: #334155;
+    font-size: 15px;
+    line-height: 1.7;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  }
+  #helpModal h2 {
+    margin: 0 0 10px;
+    color: #0f172a;
+    font-size: 22px;
+  }
+  #helpModal p { margin: 6px 0; }
+  #helpModal .close-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 10px;
+  }
+  #helpModal button {
+    border: 0;
+    border-radius: 8px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 9px 26px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="scene" width="1280" height="680"></canvas>
+</div>
+
+<div id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="card">
+    <h2 id="helpTitle">操作说明</h2>
+    <p>• 拖动红色光源（F / 箭头）：左右移动；拖顶端：改变物高</p>
+    <p>• 拖动蓝色透镜：改变物距（焦距保持不变）</p>
+    <p>• 拖动白色光屏：承接实像，观察清晰与模糊</p>
+    <p>• 底部滑块 / 滚轮（指向透镜）：调节焦距</p>
+    <p>• 右上角“显示选项”：分别开关三条特殊光线、折射法线、辅助线</p>
+    <p>• 空格：快速显示/隐藏光路图；1/2/3：分别开关三条光线</p>
+    <p>• N：法线；G：辅助线；S：切换光源形状（F / 箭头）；P：光屏预览</p>
+    <p>• 右上角“光屏预览”悬浮窗：可拖标题栏移动，显示光屏上的像</p>
+    <p>• 右上角“显示选项”可关闭/重新打开“光屏预览浮窗”</p>
+    <p>• F11：全屏（Esc 退出）；R：重置实验</p>
+    <p>• “复制图像”或 Ctrl+C：把当前画面复制到剪贴板，方便粘贴到作业/PPT</p>
+    <p style="margin-top:14px;color:#64748b">采用薄透镜近轴近似；法线按薄透镜模型画为垂直于透镜平面的方向。<br>像距 v 为负表示虚像，像与物在透镜同侧。</p>
+    <div class="close-row"><button type="button" id="helpClose">知道了</button></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  (function () {
+    var modal = document.getElementById('helpModal');
+    var close = document.getElementById('helpClose');
+    function hide() { modal.style.display = 'none'; }
+    close.addEventListener('click', hide);
+    modal.addEventListener('click', function (e) { if (e.target === modal) hide(); });
+  })();
+</script>
+</body>
+</html>
