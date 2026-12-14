@@ -11,8 +11,10 @@
 #define F_MIN 4.0
 #define F_MAX 30.0
 #define SUPERSAMPLE 2
+#define PREVIEW_W 230
+#define PREVIEW_H 248
 
-enum { DRAG_NONE = 0, DRAG_OBJ, DRAG_OBJH, DRAG_LENS, DRAG_SCREEN, DRAG_F };
+enum { DRAG_NONE = 0, DRAG_OBJ, DRAG_OBJH, DRAG_LENS, DRAG_SCREEN, DRAG_F, DRAG_PREVIEW };
 
 static HWND  g_hwnd;
 static int   g_W = 1280, g_H = 820;
@@ -31,14 +33,20 @@ static wchar_t g_toast[160] = L"";
 static LONG   g_savedStyle = 0;
 static WINDOWPLACEMENT g_savedPlace;
 static int    g_drag = DRAG_NONE;
+static int    g_srcType = 0; /* 0 = F light source, 1 = arrow */
+static int    g_showPreview = 1;
+static int    g_previewX = 0, g_previewY = 0;
+static int    g_previewDragDX = 0, g_previewDragDY = 0;
+static int    g_previewInit = 0;
 
 static HFONT g_fTitle, g_fHead, g_fBody, g_fSmall, g_fBold, g_fValue;
 static HDC   g_backDC;
 static HBITMAP g_backBmp;
 static int   g_backW, g_backH;
 
-static RECT g_btnRays, g_btnReset, g_btnHelp, g_btnFull, g_btnCopy, g_slider;
-static RECT g_optRays, g_optRay1, g_optRay2, g_optRay3, g_optNormal, g_optGuides;
+static RECT g_btnRays, g_btnReset, g_btnHelp, g_btnFull, g_btnCopy, g_btnSource, g_slider;
+static RECT g_optRays, g_optRay1, g_optRay2, g_optRay3, g_optNormal, g_optGuides, g_optPreview;
+static RECT g_previewRect, g_previewHeader;
 
 typedef struct {
     double u, v, m, hi;
@@ -72,6 +80,8 @@ static void ResetSim(void) {
     g_showRay3 = 1;
     g_showNormal = 0;
     g_showGuides = 1;
+    g_srcType = 0;
+    g_showPreview = 1;
     g_drag = DRAG_NONE;
 }
 
@@ -93,6 +103,19 @@ static void UpdateMetrics(void) {
     g_btnHelp  = (RECT){ 300, g_H - 104, 400, g_H - 72 };
     g_btnFull  = (RECT){ 412, g_H - 104, 512, g_H - 72 };
     g_btnCopy  = (RECT){ 524, g_H - 104, 624, g_H - 72 };
+    g_btnSource = (RECT){ 636, g_H - 104, 768, g_H - 72 };
+
+    if (!g_previewInit) {
+        g_previewX = g_W - PREVIEW_W - 18;
+        g_previewY = 292;
+        g_previewInit = 1;
+    }
+    if (g_previewX < 8) g_previewX = 8;
+    if (g_previewY < g_canvasTop + 4) g_previewY = g_canvasTop + 4;
+    if (g_previewX + PREVIEW_W > g_W - 8) g_previewX = g_W - PREVIEW_W - 8;
+    if (g_previewY + PREVIEW_H > g_canvasBottom - 6) g_previewY = g_canvasBottom - PREVIEW_H - 6;
+    g_previewRect = (RECT){ g_previewX, g_previewY, g_previewX + PREVIEW_W, g_previewY + PREVIEW_H };
+    g_previewHeader = (RECT){ g_previewX, g_previewY, g_previewX + PREVIEW_W, g_previewY + 34 };
 
     g_slider.left  = 230;
     g_slider.right = g_W - 60;
@@ -107,6 +130,7 @@ static void UpdateMetrics(void) {
     g_optRay3   = (RECT){ ox + 10, oy + 100, g_W - 26, oy + 122 };
     g_optNormal = (RECT){ ox + 10, oy + 122, g_W - 26, oy + 144 };
     g_optGuides = (RECT){ ox + 10, oy + 144, g_W - 26, oy + 166 };
+    g_optPreview = (RECT){ ox + 10, oy + 166, g_W - 26, oy + 188 };
 }
 
 static int X2S(double x) { return (int)(g_left + x * g_scale + 0.5); }
@@ -220,6 +244,44 @@ static void ArrowC(HDC dc, int x, int yBase, int yTip, COLORREF c, int width, BO
     LineTo(dc, x + aw, yTip - dir * ah);
     SelectObject(dc, op);
     DeleteObject(p);
+}
+
+static void DrawSourcePx(HDC dc, int x, int axisY, int tipY, int type, COLORREF col, int thick, int dashed) {
+    if (type == 0) {
+        int h = abs(tipY - axisY);
+        if (h < 4) return;
+        int dir = (tipY < axisY) ? 1 : -1;
+        int w = h * 62 / 100;
+        if (w < 8) w = 8;
+        int mid = (axisY + tipY) / 2;
+        if (dashed) {
+            DashC(dc, x, axisY, x, tipY, col);
+            DashC(dc, x, tipY, x + dir * w, tipY, col);
+            DashC(dc, x, mid, x + dir * (w * 2 / 3), mid, col);
+        } else {
+            LineC(dc, x, axisY, x, tipY, col, thick);
+            LineC(dc, x, tipY, x + dir * w, tipY, col, thick);
+            LineC(dc, x, mid, x + dir * (w * 2 / 3), mid, col, thick);
+        }
+    } else {
+        ArrowC(dc, x, axisY, tipY, col, thick, dashed ? TRUE : FALSE);
+    }
+}
+
+static void DrawBlurredSource(HDC dc, int x, int axisY, int tipY, int type,
+                              COLORREF col, int thick, int blurPx) {
+    if (blurPx < 1) {
+        DrawSourcePx(dc, x, axisY, tipY, type, col, thick, 0);
+        return;
+    }
+    for (int i = 0; i < 9; i++) {
+        double t = 0.10 + 0.10 * (i % 4);
+        COLORREF c2 = blendc(RGB(255, 255, 255), col, t);
+        int dx = ((i % 3) - 1) * blurPx / 2;
+        int dy = (((i / 3) % 3) - 1) * blurPx / 2;
+        DrawSourcePx(dc, x + dx, axisY + dy, tipY + dy, type, c2, thick + 1, 0);
+    }
+    DrawSourcePx(dc, x, axisY, tipY, type, blendc(RGB(255, 255, 255), col, 0.48), 2, 0);
 }
 
 static void RayArrow(HDC dc, int x1, int y1, int x2, int y2, double t, COLORREF c) {
@@ -535,18 +597,21 @@ static void DrawRays(HDC dc, Calc c) {
 
 static void DrawObject(HDC dc) {
     int ox = X2S(g_objX);
-    int tip = g_axisY - (int)(g_objH * g_scale);
+    int h = (int)(g_objH * g_scale);
+    int tip = g_axisY - h;
+    int w = (g_srcType == 0) ? h * 62 / 100 : 0;
+    int cx = ox + w / 2;
 
     HBRUSH gb = CreateSolidBrush(RGB(254, 226, 226));
     HPEN gp = CreatePen(PS_SOLID, 1, RGB(254, 226, 226));
     HGDIOBJ ob = SelectObject(dc, gb), op = SelectObject(dc, gp);
-    Ellipse(dc, ox - 10, tip - 10, ox + 10, tip + 10);
+    Ellipse(dc, cx - 10, tip - 10, cx + 10, tip + 10);
     SelectObject(dc, ob);
     SelectObject(dc, op);
     DeleteObject(gb);
     DeleteObject(gp);
 
-    ArrowC(dc, ox, g_axisY, tip, RGB(220, 38, 38), 5, FALSE);
+    DrawSourcePx(dc, ox, g_axisY, tip, g_srcType, RGB(220, 38, 38), 5, 0);
 
     HBRUSH b = CreateSolidBrush(RGB(220, 38, 38));
     SelectObject(dc, b);
@@ -554,7 +619,7 @@ static void DrawObject(HDC dc) {
     SelectObject(dc, ob);
     DeleteObject(b);
 
-    DrawStrC(dc, ox, tip - 30, L"光源", RGB(220, 38, 38), g_fBold);
+    DrawStrC(dc, cx, tip - 30, g_srcType == 0 ? L"光源 F" : L"光源", RGB(220, 38, 38), g_fBold);
 }
 
 static void DrawScreen(HDC dc, Calc c, int focused) {
@@ -595,35 +660,96 @@ static void DrawScreen(HDC dc, Calc c, int focused) {
         double blur = 6.5 * fabs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
         if (blur > 6.0) blur = 6.0;
         int tipY = g_axisY - (int)(c.hi * g_scale);
+        int blurPx = (int)(blur * 4.0);
         SaveDC(dc);
         IntersectClipRect(dc, sx - 9, top, sx + 9, bot);
-        if (blur < 0.12) {
-            ArrowC(dc, sx, g_axisY, tipY, blendc(RGB(255, 255, 255), RGB(13, 148, 136), 0.30), 7, FALSE);
-            ArrowC(dc, sx, g_axisY, tipY, RGB(13, 148, 136), 4, FALSE);
+        if (blurPx < 1) {
+            DrawSourcePx(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4, 0);
         } else {
-            int blurPx = (int)(blur * g_scale);
-            if (blurPx > 62) blurPx = 62;
-            int cy = (g_axisY + tipY) / 2;
-            int half = abs(tipY - g_axisY) / 2 + blurPx;
-            if (half < 6) half = 6;
-            for (int i = 0; i < 7; i++) {
-                int hh = half - i * half / 8;
-                if (hh < 3) hh = 3;
-                RECT e = { sx - 8 + i, cy - hh, sx + 8 - i, cy + hh };
-                COLORREF col = blendc(RGB(255, 255, 255), RGB(13, 148, 136), 0.06 + 0.13 * i);
-                HBRUSH b = CreateSolidBrush(col);
-                HPEN pen = CreatePen(PS_SOLID, 1, col);
-                HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, pen);
-                Ellipse(dc, e.left, e.top, e.right, e.bottom);
-                SelectObject(dc, ob);
-                SelectObject(dc, op);
-                DeleteObject(b);
-                DeleteObject(pen);
-            }
-            ArrowC(dc, sx, g_axisY, tipY, blendc(RGB(255, 255, 255), RGB(13, 148, 136), 0.52), 2, FALSE);
+            DrawBlurredSource(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4, blurPx);
         }
         RestoreDC(dc, -1);
     }
+}
+
+static void DrawPreview(HDC dc, Calc c, int focused) {
+    (void)focused;
+    if (!g_showPreview) return;
+    int x = g_previewX, y = g_previewY, w = PREVIEW_W, h = PREVIEW_H;
+
+    RECT sh = { x + 2, y + 2, x + w + 2, y + h + 2 };
+    RoundBox(dc, sh, 12, RGB(226, 232, 240), RGB(226, 232, 240), 1);
+    RECT r = { x, y, x + w, y + h };
+    RoundBox(dc, r, 12, RGB(255, 255, 255), RGB(203, 213, 225), 1);
+
+    DrawStr(dc, x + 14, y + 7, L"光屏预览", RGB(15, 23, 42), g_fHead);
+    const wchar_t *st = L"无像";
+    COLORREF sc = RGB(100, 116, 139);
+    if (c.state == 1) {
+        double d = g_screenX - g_lensX;
+        if (fabs(c.hi) > 9.0) { st = L"像超出光屏"; sc = RGB(194, 65, 12); }
+        else if (fabs(d - c.v) <= 0.3) { st = L"清晰"; sc = RGB(22, 163, 74); }
+        else { st = L"模糊"; sc = RGB(194, 65, 12); }
+    } else if (c.state == 2) {
+        st = L"无实像"; sc = RGB(148, 163, 184);
+    } else if (c.state == 0) {
+        st = L"不成像"; sc = RGB(148, 163, 184);
+    }
+    DrawStrR(dc, x + w - 14, y + 12, st, sc, g_fSmall);
+    LineC(dc, x + 12, y + 34, x + w - 12, y + 34, RGB(226, 232, 240), 1);
+
+    int bx = x + 16, by = y + 44, bw = w - 32, bh = h - 58;
+    RECT body = { bx, by, bx + bw, by + bh };
+    RoundBox(dc, body, 8, RGB(248, 250, 252), RGB(226, 232, 240), 1);
+
+    int sw = 120;
+    int sh2 = bh - 16;
+    int sx0 = bx + (bw - sw) / 2;
+    int sy0 = by + 8;
+    RECT shadow = { sx0 + 2, sy0 + 2, sx0 + sw + 2, sy0 + sh2 + 2 };
+    FillC(dc, shadow, RGB(226, 232, 240));
+    RECT scr = { sx0, sy0, sx0 + sw, sy0 + sh2 };
+    RoundBox(dc, scr, 2, RGB(255, 255, 255), RGB(203, 213, 225), 1);
+
+    if (c.state == 1) {
+        double d = g_screenX - g_lensX;
+        double blur = 6.5 * fabs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
+        if (blur > 6.0) blur = 6.0;
+        double span;
+        if (fabs(c.hi) > 9.0) {
+            span = 18.0; /* 超出光屏：按屏高显示，画面自然被裁切 */
+        } else {
+            span = fabs(c.hi) * 1.6;
+            if (span < 1.5) span = 1.5;
+            if (span > 18.0) span = 18.0;
+        }
+        double pxPerCm = (double)sh2 / span;
+        int cy = sy0 + sh2 / 2;
+        int tipY = cy - (int)(c.hi * pxPerCm);
+        int bp = (int)(blur * 4.0);
+        int drawX = sx0 + sw / 2;
+        if (g_srcType == 0) {
+            int hh = abs(tipY - cy);
+            int fw = hh * 62 / 100;
+            if (fw < 8) fw = 8;
+            int dir = (tipY < cy) ? 1 : -1;
+            drawX -= dir * fw / 2; /* 预览里把 F 的包围框居中 */
+        }
+        SaveDC(dc);
+        IntersectClipRect(dc, scr.left + 1, scr.top + 1, scr.right - 1, scr.bottom - 1);
+        if (bp < 1) {
+            DrawSourcePx(dc, drawX, cy, tipY, g_srcType, RGB(13, 148, 136), 5, 0);
+        } else {
+            DrawBlurredSource(dc, drawX, cy, tipY, g_srcType, RGB(13, 148, 136), 5, bp);
+        }
+        RestoreDC(dc, -1);
+    } else if (c.state == 2) {
+        DrawStrC(dc, sx0 + sw / 2, sy0 + sh2 / 2 - 12, L"虚像", RGB(148, 163, 184), g_fSmall);
+        DrawStrC(dc, sx0 + sw / 2, sy0 + sh2 / 2 + 12, L"光屏不能承接", RGB(148, 163, 184), g_fSmall);
+    } else {
+        DrawStrC(dc, sx0 + sw / 2, sy0 + sh2 / 2, L"无像", RGB(148, 163, 184), g_fSmall);
+    }
+
 }
 
 static void DrawImage(HDC dc, Calc c, int focused) {
@@ -632,7 +758,7 @@ static void DrawImage(HDC dc, Calc c, int focused) {
     int ix = X2S(g_lensX + c.v);
     int tip = g_axisY - (int)(c.hi * g_scale);
     if (ix < -200 || ix > g_W + 200) return;
-    ArrowC(dc, ix, g_axisY, tip, RGB(234, 88, 12), 3, TRUE);
+    DrawSourcePx(dc, ix, g_axisY, tip, g_srcType, RGB(234, 88, 12), 3, c.state == 2 ? 1 : 0);
     DrawStrC(dc, ix, tip + (c.hi > 0 ? -26 : 12),
         c.state == 2 ? L"虚像" : L"像的位置", RGB(234, 88, 12), g_fSmall);
 }
@@ -728,9 +854,9 @@ static void OptionRow(HDC dc, RECT row, int checked, int enabled,
 }
 
 static void DrawOptions(HDC dc) {
-    RECT sh = { g_W - 301, 77, g_W - 13, 257 };
+    RECT sh = { g_W - 301, 77, g_W - 13, 279 };
     RoundBox(dc, sh, 12, RGB(226, 232, 240), RGB(226, 232, 240), 1);
-    RECT r = { g_W - 304, 74, g_W - 16, 254 };
+    RECT r = { g_W - 304, 74, g_W - 16, 276 };
     RoundBox(dc, r, 12, RGB(255, 255, 255), RGB(203, 213, 225), 1);
 
     DrawStr(dc, r.left + 16, r.top + 10, L"显示选项", RGB(15, 23, 42), g_fHead);
@@ -742,6 +868,7 @@ static void DrawOptions(HDC dc) {
     OptionRow(dc, g_optRay3, g_showRay3, g_showRays, L"过焦点 → 平行射出", RGB(59, 130, 246), 1);
     OptionRow(dc, g_optNormal, g_showNormal, g_showRays, L"显示折射法线", RGB(148, 163, 184), 0);
     OptionRow(dc, g_optGuides, g_showGuides, 1, L"辅助线 / 标尺 / u·v", RGB(148, 163, 184), 0);
+    OptionRow(dc, g_optPreview, g_showPreview, 1, L"光屏预览浮窗", RGB(148, 163, 184), 0);
 }
 
 static void DrawBottom(HDC dc) {
@@ -766,6 +893,9 @@ static void DrawBottom(HDC dc) {
         g_fullscreen ? L"退出全屏" : L"全屏", RGB(71, 85, 105), g_fBold);
     RoundBox(dc, b5, 8, RGB(255, 255, 255), RGB(203, 213, 225), 1);
     DrawStrC(dc, (b5.left + b5.right) / 2, b5.top + 7, L"复制图像", RGB(71, 85, 105), g_fBold);
+    RoundBox(dc, g_btnSource, 8, RGB(255, 255, 255), RGB(203, 213, 225), 1);
+    DrawStrC(dc, (g_btnSource.left + g_btnSource.right) / 2, g_btnSource.top + 7,
+        g_srcType == 0 ? L"光源：F" : L"光源：箭头", RGB(71, 85, 105), g_fBold);
 
     int x0 = g_slider.left, x1 = g_slider.right;
     int cy = (g_slider.top + g_slider.bottom) / 2;
@@ -791,7 +921,7 @@ static void DrawBottom(HDC dc) {
     DeleteObject(kp);
 
     DrawStr(dc, 24, g_H - 24,
-        L"拖动：光源 / 透镜 / 光屏　·　拖箭头尖端调物高　·　滚轮：调焦距　·　空格：光路图　·　F11：全屏　·　R：重置",
+        L"拖动：光源 / 透镜 / 光屏　·　拖顶端调物高　·　滚轮：调焦距　·　空格：光路图　·　F11：全屏　·　R：重置　·　S：换光源　·　P：预览",
         RGB(100, 116, 139), g_fSmall);
 }
 
@@ -813,7 +943,7 @@ static void DrawToast(HDC dc) {
 static void DrawTitle(HDC dc) {
     DrawStr(dc, 24, 14, L"凸透镜成像模拟器", RGB(15, 23, 42), g_fTitle);
     DrawStr(dc, 26, 46, L"薄透镜公式  1/f = 1/u + 1/v　·　拖动探究", RGB(100, 116, 139), g_fSmall);
-    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.2", RGB(148, 163, 184), g_fSmall);
+    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.3", RGB(148, 163, 184), g_fSmall);
 }
 
 static void DrawAll(HDC dc) {
@@ -846,6 +976,7 @@ static void DrawAll(HDC dc) {
     DrawInfoPanel(dc, c);
     DrawOptions(dc);
     DrawBottom(dc);
+    DrawPreview(dc, c, focused);
     DrawToast(dc);
 }
 
@@ -862,9 +993,12 @@ static void SetFFromX(int px) {
 
 static int HitObject(int mx, int my) {
     int ox = X2S(g_objX);
-    int tip = g_axisY - (int)(g_objH * g_scale);
-    if (abs(mx - ox) <= 14 && my >= tip - 24 && my <= tip + 3) return 2;
-    if (abs(mx - ox) <= 14 && my > tip + 3 && my <= g_axisY + 10) return 1;
+    int h = (int)(g_objH * g_scale);
+    int tip = g_axisY - h;
+    int w = (g_srcType == 0) ? h * 62 / 100 : 0;
+    int x1 = ox - 12, x2 = ox + w + 12;
+    if (mx >= x1 && mx <= x2 && my >= tip - 24 && my <= tip + 3) return 2;
+    if (mx >= x1 && mx <= x2 && my > tip + 3 && my <= g_axisY + 10) return 1;
     return 0;
 }
 
@@ -883,13 +1017,15 @@ static int HitScreen(int mx, int my) {
 static void ShowHelp(void) {
     MessageBoxW(g_hwnd,
         L"操作说明\n\n"
-        L"• 拖动红色光源：左右移动；拖箭头尖端：改变物高\n"
+        L"• 拖动红色光源（F / 箭头）：左右移动；拖顶端：改变物高\n"
         L"• 拖动蓝色透镜：改变物距（焦距保持不变）\n"
         L"• 拖动白色光屏：承接实像，观察清晰与模糊\n"
         L"• 底部滑块 / 滚轮（指向透镜）：调节焦距\n"
         L"• 右上角“显示选项”：分别开关三条特殊光线、折射法线、辅助线\n"
         L"• 空格：快速显示/隐藏光路图；1/2/3：分别开关三条光线\n"
-        L"• N：法线；G：辅助线\n"
+        L"• N：法线；G：辅助线；S：切换光源形状（F / 箭头）；P：光屏预览\n"
+        L"• 右上角“光屏预览”悬浮窗：可拖标题栏移动，显示光屏上的像\n"
+        L"• 右上角“显示选项”可关闭/重新打开“光屏预览浮窗”\n"
         L"• F11：全屏（Esc 退出）；R：重置实验\n"
         L"• “复制图像”或 Ctrl+C：把当前画面复制到剪贴板，方便粘贴到作业/PPT\n\n"
         L"采用薄透镜近轴近似；法线按薄透镜模型画为垂直于透镜平面的方向。\n"
@@ -969,6 +1105,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
         POINT p = { mx, my };
+        if (g_showPreview && PtInRect(&g_previewHeader, p)) {
+            g_drag = DRAG_PREVIEW;
+            g_previewDragDX = mx - g_previewX;
+            g_previewDragDY = my - g_previewY;
+            SetCapture(hwnd);
+            return 0;
+        }
+        if (g_showPreview && PtInRect(&g_previewRect, p)) return 0;
         if (PtInRect(&g_slider, p)) {
             g_drag = DRAG_F;
             SetFFromX(mx);
@@ -998,6 +1142,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             CopyCanvasToClipboard(hwnd);
             return 0;
         }
+        if (PtInRect(&g_btnSource, p)) {
+            g_srcType = !g_srcType;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (PtInRect(&g_optRays, p)) {
             g_showRays = !g_showRays;
             InvalidateRect(hwnd, NULL, FALSE);
@@ -1025,6 +1174,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (PtInRect(&g_optGuides, p)) {
             g_showGuides = !g_showGuides;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (PtInRect(&g_optPreview, p)) {
+            g_showPreview = !g_showPreview;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -1071,6 +1225,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (g_drag == DRAG_F) {
             SetFFromX(mx);
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (g_drag == DRAG_PREVIEW) {
+            g_previewX = mx - g_previewDragDX;
+            g_previewY = my - g_previewDragDY;
+            UpdateMetrics();
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     }
@@ -1086,6 +1245,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         POINT p;
         GetCursorPos(&p);
         ScreenToClient(hwnd, &p);
+        if (g_showPreview && PtInRect(&g_previewRect, p)) return 0;
         if (HitObject(p.x, p.y)) {
             g_objH = clampd(g_objH + (delta > 0 ? 0.2 : -0.2), 1.0, 4.0);
             InvalidateRect(hwnd, NULL, FALSE);
@@ -1118,6 +1278,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == 'G') {
             g_showGuides = !g_showGuides;
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (wp == 'P') {
+            g_showPreview = !g_showPreview;
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (wp == 'S') {
+            g_srcType = !g_srcType;
+            InvalidateRect(hwnd, NULL, FALSE);
         } else if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
             CopyCanvasToClipboard(hwnd);
         } else if (wp == 'R') {
@@ -1136,13 +1302,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(hwnd, &p);
-            if (PtInRect(&g_btnRays, p) || PtInRect(&g_btnReset, p) ||
+            if (g_showPreview && PtInRect(&g_previewHeader, p)) {
+                SetCursor(LoadCursor(NULL, IDC_SIZEALL));
+            } else if (g_showPreview && PtInRect(&g_previewRect, p)) {
+                SetCursor(LoadCursor(NULL, IDC_ARROW));
+            } else if (PtInRect(&g_btnRays, p) || PtInRect(&g_btnReset, p) ||
                 PtInRect(&g_btnHelp, p) || PtInRect(&g_btnFull, p) ||
-                PtInRect(&g_btnCopy, p) ||
+                PtInRect(&g_btnCopy, p) || PtInRect(&g_btnSource, p) ||
                 PtInRect(&g_slider, p) ||
                 PtInRect(&g_optRays, p) || PtInRect(&g_optRay1, p) ||
                 PtInRect(&g_optRay2, p) || PtInRect(&g_optRay3, p) ||
-                PtInRect(&g_optNormal, p) || PtInRect(&g_optGuides, p)) {
+                PtInRect(&g_optNormal, p) || PtInRect(&g_optGuides, p) ||
+                PtInRect(&g_optPreview, p)) {
                 SetCursor(LoadCursor(NULL, IDC_HAND));
             } else {
                 int oh = HitObject(p.x, p.y);
