@@ -715,32 +715,34 @@ static void DrawPreview(HDC dc, Calc c, int focused) {
         double d = g_screenX - g_lensX;
         double blur = 6.5 * fabs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
         if (blur > 6.0) blur = 6.0;
+        int oversize = fabs(c.hi) > 9.0;
         double span;
-        if (fabs(c.hi) > 9.0) {
+        if (oversize) {
             span = 18.0; /* 超出光屏：按屏高显示，画面自然被裁切 */
         } else {
-            span = fabs(c.hi) * 1.6;
-            if (span < 1.5) span = 1.5;
-            if (span > 18.0) span = 18.0;
+            span = fabs(c.hi) * 1.3;
+            if (span < 1.2) span = 1.2;
         }
         double pxPerCm = (double)sh2 / span;
         int cy = sy0 + sh2 / 2;
-        int tipY = cy - (int)(c.hi * pxPerCm);
+        int baseY = cy;
+        if (!oversize) baseY = cy + (int)(c.hi * pxPerCm / 2.0); /* 把像的包围框垂直居中 */
+        int tipY = baseY - (int)(c.hi * pxPerCm);
         int bp = (int)(blur * 4.0);
         int drawX = sx0 + sw / 2;
         if (g_srcType == 0) {
-            int hh = abs(tipY - cy);
+            int hh = abs(tipY - baseY);
             int fw = hh * 62 / 100;
             if (fw < 8) fw = 8;
-            int dir = (tipY < cy) ? 1 : -1;
+            int dir = (tipY < baseY) ? 1 : -1;
             drawX -= dir * fw / 2; /* 预览里把 F 的包围框居中 */
         }
         SaveDC(dc);
         IntersectClipRect(dc, scr.left + 1, scr.top + 1, scr.right - 1, scr.bottom - 1);
         if (bp < 1) {
-            DrawSourcePx(dc, drawX, cy, tipY, g_srcType, RGB(13, 148, 136), 5, 0);
+            DrawSourcePx(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5, 0);
         } else {
-            DrawBlurredSource(dc, drawX, cy, tipY, g_srcType, RGB(13, 148, 136), 5, bp);
+            DrawBlurredSource(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5, bp);
         }
         RestoreDC(dc, -1);
     } else if (c.state == 2) {
@@ -943,7 +945,7 @@ static void DrawToast(HDC dc) {
 static void DrawTitle(HDC dc) {
     DrawStr(dc, 24, 14, L"凸透镜成像模拟器", RGB(15, 23, 42), g_fTitle);
     DrawStr(dc, 26, 46, L"薄透镜公式  1/f = 1/u + 1/v　·　拖动探究", RGB(100, 116, 139), g_fSmall);
-    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.3", RGB(148, 163, 184), g_fSmall);
+    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.3.1", RGB(148, 163, 184), g_fSmall);
 }
 
 static void DrawAll(HDC dc) {

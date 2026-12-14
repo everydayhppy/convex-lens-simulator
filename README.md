@@ -67,7 +67,7 @@
 预编译的 Windows 64 位版本见 [Releases](https://github.com/everydayhppy/convex-lens-simulator/releases/latest)。
 
 - 系统要求：Windows 7 / 10 / 11（64 位）
-- Windows 7 兼容版：Release 里的 `ConvexLens-v1.3-win7.exe`（按 Win7 API 构建，仅依赖系统自带 DLL）
+- Windows 7 兼容版：Release 里的 `ConvexLens-v1.3.1-win7.exe`（按 Win7 API 构建，仅依赖系统自带 DLL）
 - 无需安装，解压后双击 ConvexLens.exe
 - EXE 未签名，若 SmartScreen 提示“已保护你的电脑”，点“更多信息”→“仍要运行”
 
