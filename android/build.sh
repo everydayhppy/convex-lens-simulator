@@ -8,7 +8,7 @@ ECJ="$PWD/toolchain/ecj.jar:$PWD/toolchain/ecj-batch.jar"
 OUT="$PWD/build"
 SRC="$PWD/app/src/main"
 
-rm -rf "$OUT/classes" "$OUT/dex" "$OUT/res.zip" "$OUT/unsigned.apk" "$OUT/aligned.apk" "$OUT/ConvexLens-v1.3.1-android.apk"
+rm -rf "$OUT/classes" "$OUT/dex" "$OUT/res.zip" "$OUT/unsigned.apk" "$OUT/aligned.apk" "$OUT/ConvexLens-v1.4.0-android.apk"
 mkdir -p "$OUT/classes" "$OUT/dex"
 
 echo "[1/5] aapt2 compile/link"
@@ -16,7 +16,7 @@ echo "[1/5] aapt2 compile/link"
 "$BT/aapt2" link -o "$OUT/unsigned.apk" -I "$PLATFORM" \
   --manifest "$SRC/AndroidManifest.xml" -A "$SRC/assets" \
   --min-sdk-version 21 --target-sdk-version 34 \
-  --version-code 1031 --version-name v1.3.1 "$OUT/res.zip"
+  --version-code 1040 --version-name v1.4.0 "$OUT/res.zip"
 
 echo "[2/5] compile Java"
 java -cp "$ECJ" org.eclipse.jdt.internal.compiler.batch.Main \
@@ -45,6 +45,6 @@ if [ ! -f "$KS" ]; then
     -dname "CN=ConvexLens, OU=Yefield, O=Yefield, L=Wuhan, ST=Hubei, C=CN" >/dev/null 2>&1
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:convexlens --key-pass pass:convexlens \
-  --out "$OUT/ConvexLens-v1.3.1-android.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/ConvexLens-v1.3.1-android.apk" | head -8
-ls -lh "$OUT/ConvexLens-v1.3.1-android.apk"
+  --out "$OUT/ConvexLens-v1.4.0-android.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/ConvexLens-v1.4.0-android.apk" | head -8
+ls -lh "$OUT/ConvexLens-v1.4.0-android.apk"

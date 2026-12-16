@@ -2,18 +2,19 @@
   'use strict';
 
   var W = 1280, H = 680, BENCH = 130, F_MIN = 4, F_MAX = 30;
-  var PREVIEW_W = 230, PREVIEW_H = 248;
+  var LENS_R_MIN = 1.8, LENS_R_MAX = 7.5;
+  var PREVIEW_W = 230, PREVIEW_H = 220;
   var FONT = '"Microsoft YaHei","PingFang SC","Noto Sans SC","Noto Sans CJK SC",sans-serif';
 
   var cvs = document.getElementById('scene');
   var ctx = cvs.getContext('2d');
 
   var g = {
-    objX: 28, lensX: 58, screenX: 73, f: 10, objH: 2.5,
+    objX: 28, lensX: 58, screenX: 73, f: 10, objH: 2.5, lensR: 3.4,
     showRays: true, showRay1: true, showRay2: true, showRay3: true,
     showNormal: false, showGuides: true,
     srcType: 0, showPreview: true,
-    previewX: W - PREVIEW_W - 18, previewY: 292,
+    previewX: W - PREVIEW_W - 18, previewY: 280,
     previewDragDX: 0, previewDragDY: 0,
     drag: 'none', fullscreen: false,
     toast: '', toastUntil: 0
@@ -44,6 +45,7 @@
     R.btnFull = { x: 412, y: H - 104, w: 100, h: 32 };
     R.btnCopy = { x: 524, y: H - 104, w: 100, h: 32 };
     R.btnSource = { x: 636, y: H - 104, w: 132, h: 32 };
+    R.btnParams = { x: 780, y: H - 104, w: 100, h: 32 };
     R.slider = { x: 230, y: H - 60, w: W - 60 - 230, h: 32 };
     var rowX = W - 304 + 10, rowW = (W - 26) - rowX;
     R.optRays = { x: rowX, y: 108, w: rowW, h: 22 };
@@ -261,7 +263,7 @@
 
   function drawLens() {
     var lx = X2S(g.lensX);
-    var hh = Math.trunc(6.5 * L.scale);
+    var hh = Math.trunc(g.lensR * L.scale);
     var bulge = Math.max(7, Math.trunc(1.25 * L.scale));
     ctx.save();
     lensPath(lx, hh, bulge);
@@ -276,7 +278,9 @@
     ctx.stroke();
     ctx.restore();
     dash(lx, L.axisY - hh, lx, L.axisY + hh, '#93c5fd', 1);
-    textC('凸透镜', lx, L.axisY - hh - 26, '#2563eb', 18, 700);
+    line(lx - 12, L.axisY - hh, lx + 12, L.axisY - hh, '#2563eb', 4);
+    line(lx - 12, L.axisY + hh, lx + 12, L.axisY + hh, '#2563eb', 4);
+    textC('凸透镜（拖上下边调口径）', lx, L.axisY - hh - 26, '#2563eb', 18, 700);
   }
 
   function tagText(x, y, s, color, size, weight) {
@@ -290,13 +294,13 @@
 
   function drawNormals(c) {
     var lx = X2S(g.lensX);
-    var hh = Math.trunc(6.5 * L.scale);
+    var hh = Math.trunc(g.lensR * L.scale);
     var ext = Math.trunc(3.2 * L.scale);
     dash(lx, L.axisY - hh, lx, L.axisY + hh, '#cbd5e1', 1);
     var ys = [];
     if (g.showRay1) ys.push(L.axisY - Math.trunc(g.objH * L.scale));
     var y3 = -g.objH * g.f / (c.u - g.f);
-    if (g.showRay3 && Math.abs(y3) <= 6.4) ys.push(Y2S(y3));
+    if (g.showRay3 && Math.abs(y3) <= g.lensR * 0.95) ys.push(Y2S(y3));
     for (var i = 0; i < ys.length; i++) {
       var y = ys[i];
       dash(lx - ext, y, lx + ext, y, '#64748b', 1);
@@ -359,14 +363,14 @@
     }
     var y3 = -g.objH * g.f / (c.u - g.f);
     var py3 = Y2S(y3);
-    if (g.showRay3 && Math.abs(y3) <= 6.4) {
+    if (g.showRay3 && Math.abs(y3) <= g.lensR * 0.95) {
       raySeg(ox, oy, lx, py3, c3, 2, 0.55);
       raySeg(lx, py3, rx, py3, c3, 2, 0.50);
     }
     if (c.state === 2) {
       if (g.showRay1) dash(lx, oy, ix, iy, '#fbbf24', 1);
       if (g.showRay2) dash(lx, L.axisY, ix, iy, '#6ee7b7', 1);
-      if (g.showRay3 && Math.abs(y3) <= 6.4) dash(lx, py3, ix, iy, '#93c5fd', 1);
+      if (g.showRay3 && Math.abs(y3) <= g.lensR * 0.95) dash(lx, py3, ix, iy, '#93c5fd', 1);
     }
   }
 
@@ -408,6 +412,57 @@
     } else {
       arrowC(x, axisY, tipY, color, thick, isDash);
     }
+  }
+
+  function fillSourceShape(x, axisY, tipY, type, color) {
+    var h = Math.abs(tipY - axisY);
+    if (h < 3) return;
+    var w = Math.trunc(h * 0.62); if (w < 6) w = 6;
+    var t = Math.trunc(h * 0.16); if (t < 2) t = 2;
+    var ytop = Math.min(axisY, tipY), ybot = Math.max(axisY, tipY);
+    ctx.save();
+    ctx.fillStyle = color;
+    if (type === 0) {
+      ctx.fillRect(x - t / 2, ytop, t, ybot - ytop);
+      var dir = (tipY < axisY) ? 1 : -1;
+      var xa = Math.min(x, x + dir * w), xb = Math.max(x, x + dir * w);
+      ctx.fillRect(xa, tipY - t / 2, xb - xa, t);
+      var mid = Math.trunc((axisY + tipY) / 2);
+      var mxb = x + dir * Math.trunc(w * 2 / 3);
+      var mxa = Math.min(x, mxb), mx2 = Math.max(x, mxb);
+      ctx.fillRect(mxa, mid - t / 2, mx2 - mxa, t);
+    } else {
+      ctx.fillRect(x - t / 2, ytop, t, ybot - ytop);
+      var ah = Math.trunc(h * 0.35); if (ah > h) ah = h;
+      var aw = Math.trunc(ah * 0.6) + 2;
+      var dir2 = (tipY < axisY) ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(x, tipY);
+      ctx.lineTo(x - aw, tipY + dir2 * ah);
+      ctx.lineTo(x + aw, tipY + dir2 * ah);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawDefocusShape(x, axisY, tipY, type, color, thick, blurPx, alpha, bg) {
+    if (alpha <= 0.01) return;
+    if (blurPx < 0.8) {
+      fillSourceShape(x, axisY, tipY, type, alpha >= 0.99 ? color : blend(bg, color, alpha));
+      return;
+    }
+    var n = 140;
+    for (var i = 0; i < n; i++) {
+      var rr = Math.sqrt((i + 0.5) / n);
+      var ang = i * 2.399963229728653;
+      var dx = Math.trunc(blurPx * rr * Math.cos(ang));
+      var dy = Math.trunc(blurPx * rr * Math.sin(ang));
+      var a = alpha * 0.085 * (1.0 - 0.45 * rr);
+      var c2 = blend(bg, color, clamp(a, 0, 1));
+      fillSourceShape(x + dx, axisY + dy, tipY + dy, type, c2);
+    }
+    fillSourceShape(x, axisY, tipY, type, blend(bg, color, clamp(alpha * 0.35, 0, 1)));
   }
 
   function drawBlurredSource(x, axisY, tipY, type, color, thick, blurPx) {
@@ -474,16 +529,26 @@
 
     if (c.state === 1) {
       var d = g.screenX - g.lensX;
-      var blur = 6.5 * Math.abs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
-      if (blur > 6.0) blur = 6.0;
+      var blurCm = g.lensR * Math.abs(d - c.v) / (Math.abs(c.v) > 0.05 ? Math.abs(c.v) : 0.05);
+      if (blurCm > 30) blurCm = 30;
+      var blurPx = blurCm * L.scale;
+      var q = blurCm / (2.0 * g.lensR);
+      var atten = 1.0 / (1.0 + q * q);
+      if (atten < 0.05) atten = 0.05;
       var tipY = L.axisY - Math.trunc(c.hi * L.scale);
-      var blurPx = Math.trunc(blur * 4.0);
+      /* 溢出光屏的柔光晕 */
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sx - 48, top - 26, 96, bot - top + 52);
+      ctx.clip();
+      drawDefocusShape(sx, L.axisY, tipY, g.srcType, '#0d9488', 3, blurPx + 2.0, atten * 0.38, '#f6f8fb');
+      ctx.restore();
+      /* 光屏面上截取的像 */
       ctx.save();
       ctx.beginPath();
       ctx.rect(sx - 9, top, 18, bot - top);
       ctx.clip();
-      if (blurPx < 1) drawSourcePx(sx, L.axisY, tipY, g.srcType, '#0d9488', 4, false);
-      else drawBlurredSource(sx, L.axisY, tipY, g.srcType, '#0d9488', 4, blurPx);
+      drawDefocusShape(sx, L.axisY, tipY, g.srcType, '#0d9488', 4, blurPx, atten, '#ffffff');
       ctx.restore();
     }
   }
@@ -501,17 +566,18 @@
   function drawTitle() {
     text('凸透镜成像模拟器', 24, 14, '#0f172a', 28, 700);
     text('薄透镜公式  1/f = 1/u + 1/v　·　拖动探究', 26, 46, '#64748b', 15);
-    textR('初中物理 · 光学实验　v1.3.1', W - 24, 24, '#94a3b8', 15);
+    textR('初中物理 · 光学实验　v1.4.0', W - 24, 24, '#94a3b8', 15);
   }
 
   function drawInfoPanel(c) {
-    roundBox(19, 77, 390, 196, 12, '#e2e8f0', '#e2e8f0', 1);
-    roundBox(16, 74, 390, 196, 12, '#ffffff', '#cbd5e1', 1);
+    roundBox(19, 77, 390, 218, 12, '#e2e8f0', '#e2e8f0', 1);
+    roundBox(16, 74, 390, 216, 12, '#ffffff', '#cbd5e1', 1);
     text('实时数据', 32, 84, '#0f172a', 20, 700);
     line(32, 112, 390, 112, '#e2e8f0', 1);
     var y = 118, step = 21, lx = 32, vx = 150;
     var rows = [];
     rows.push(['焦距 f', g.f.toFixed(1) + ' cm', '#0f172a', 19, 700]);
+    rows.push(['透镜口径 D', (2 * g.lensR).toFixed(1) + ' cm（半径 ' + g.lensR.toFixed(1) + '）', '#0f172a', 19, 700]);
     rows.push(['物距 u', c.u.toFixed(1) + ' cm', '#0f172a', 19, 700]);
     rows.push(['像距 v', c.state === 0 ? '—' : c.v.toFixed(1) + ' cm', c.state === 2 ? '#c2410c' : '#0f172a', 19, 700]);
     rows.push(['放大率', c.state === 0 ? '—' : c.m.toFixed(2) + '×', '#0f172a', 19, 700]);
@@ -582,6 +648,7 @@
     buttonRect(R.btnFull, g.fullscreen ? '退出全屏' : '全屏', false);
     buttonRect(R.btnCopy, (window.Android && window.Android.saveImage) ? '保存图像' : '复制图像', false);
     buttonRect(R.btnSource, g.srcType === 0 ? '光源：F' : '光源：箭头', false);
+    buttonRect(R.btnParams, '参数', false);
 
     var x0 = R.slider.x, x1 = x0 + R.slider.w;
     var cy = R.slider.y + Math.trunc(R.slider.h / 2);
@@ -600,7 +667,7 @@
     ctx.stroke();
     ctx.restore();
 
-    text('拖动：光源 / 透镜 / 光屏　·　拖顶端调物高　·　滚轮：调焦距　·　空格：光路图　·　F11：全屏　·　R：重置　·　S：换光源　·　P：预览',
+    text('拖动：光源 / 透镜 / 光屏　·　拖透镜上下边调口径　·　拖光源顶端调物高　·　参数：输入 f / u / v / D　·　滚轮：焦距　·　R：重置',
       24, H - 24, '#64748b', 15);
   }
 
@@ -623,21 +690,18 @@
 
     if (c.state === 1) {
       var d = g.screenX - g.lensX;
-      var blur = 6.5 * Math.abs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
-      if (blur > 6.0) blur = 6.0;
-      var oversize = Math.abs(c.hi) > 9.0;
-      var span;
-      if (oversize) span = 18.0;
-      else {
-        span = Math.abs(c.hi) * 1.3;
-        if (span < 1.2) span = 1.2;
-      }
-      var pxPerCm = sh2 / span;
+      var blurCm = g.lensR * Math.abs(d - c.v) / (Math.abs(c.v) > 0.05 ? Math.abs(c.v) : 0.05);
+      if (blurCm > 30) blurCm = 30;
+      var pxPerCm;
+      if (Math.abs(c.hi) < 7.2 && Math.abs(c.hi) > 0.1) pxPerCm = sh2 * 0.40 / Math.abs(c.hi);
+      else pxPerCm = sh2 / 18.0;
+      var blurPx = blurCm * pxPerCm;
+      var q = blurCm / (2.0 * g.lensR);
+      var atten = 1.0 / (1.0 + q * q);
+      if (atten < 0.05) atten = 0.05;
       var cy = sy0 + Math.trunc(sh2 / 2);
       var baseY = cy;
-      if (!oversize) baseY = cy + Math.trunc(c.hi * pxPerCm / 2);
-      var tipY = baseY - Math.trunc(c.hi * pxPerCm);
-      var bp = Math.trunc(blur * 4.0);
+      var tipY = cy - Math.trunc(c.hi * pxPerCm);
       var drawX = sx0 + Math.trunc(sw / 2);
       if (g.srcType === 0) {
         var hh = Math.abs(tipY - baseY);
@@ -646,12 +710,20 @@
         var dir = (tipY < baseY) ? 1 : -1;
         drawX -= Math.trunc(dir * fw / 2);
       }
+      /* 1) 溢出光屏的柔和光晕 */
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx + 1, by + 1, bw - 2, bh - 2);
+      ctx.clip();
+      drawDefocusShape(drawX, baseY, tipY, g.srcType, '#0d9488', 4, blurPx, atten * 0.42, '#f8fafc');
+      ctx.restore();
+      /* 2) 重画白屏，再画屏内截取的像 */
+      roundBox(sx0, sy0, sw, sh2, 2, '#ffffff', '#cbd5e1', 1);
       ctx.save();
       ctx.beginPath();
       ctx.rect(sx0 + 1, sy0 + 1, sw - 2, sh2 - 2);
       ctx.clip();
-      if (bp < 1) drawSourcePx(drawX, baseY, tipY, g.srcType, '#0d9488', 5, false);
-      else drawBlurredSource(drawX, baseY, tipY, g.srcType, '#0d9488', 5, bp);
+      drawDefocusShape(drawX, baseY, tipY, g.srcType, '#0d9488', 5, blurPx, atten, '#ffffff');
       ctx.restore();
     } else if (c.state === 2) {
       textC('虚像', sx0 + Math.trunc(sw / 2), sy0 + Math.trunc(sh2 / 2) - 12, '#94a3b8', 15);
@@ -721,7 +793,7 @@
   /* ---------- interaction ---------- */
 
   function resetSim() {
-    g.objX = 28; g.lensX = 58; g.screenX = 73; g.f = 10; g.objH = 2.5;
+    g.objX = 28; g.lensX = 58; g.screenX = 73; g.f = 10; g.objH = 2.5; g.lensR = 3.4;
     g.showRays = true; g.showRay1 = true; g.showRay2 = true; g.showRay3 = true;
     g.showNormal = false; g.showGuides = true; g.srcType = 0; g.showPreview = true;
     g.drag = 'none';
@@ -748,8 +820,14 @@
   }
 
   function hitLens(p) {
-    var lx = X2S(g.lensX), hh = Math.trunc(6.8 * L.scale);
+    var lx = X2S(g.lensX), hh = Math.trunc(g.lensR * L.scale);
     return Math.abs(p.x - lx) <= 26 && p.y >= L.axisY - hh && p.y <= L.axisY + hh;
+  }
+
+  function hitLensEdge(p) {
+    var lx = X2S(g.lensX), hh = Math.trunc(g.lensR * L.scale);
+    if (Math.abs(p.x - lx) > 26) return false;
+    return Math.abs(p.y - (L.axisY - hh)) <= 10 || Math.abs(p.y - (L.axisY + hh)) <= 10;
   }
 
   function hitScreen(p) {
@@ -791,6 +869,7 @@
     if (hit(p, R.btnFull)) { toggleFullscreen(); return; }
     if (hit(p, R.btnCopy)) { copyImage(); return; }
     if (hit(p, R.btnSource)) { g.srcType = g.srcType ? 0 : 1; schedule(); return; }
+    if (hit(p, R.btnParams)) { openParamModal(); return; }
     if (hit(p, R.optRays)) { g.showRays = !g.showRays; schedule(); return; }
     if (g.showRays && hit(p, R.optRay1)) { g.showRay1 = !g.showRay1; schedule(); return; }
     if (g.showRays && hit(p, R.optRay2)) { g.showRay2 = !g.showRay2; schedule(); return; }
@@ -802,6 +881,7 @@
     var oh = hitObject(p);
     if (oh === 2) { g.drag = 'objh'; tryCapture(ev); return; }
     if (oh === 1) { g.drag = 'obj'; tryCapture(ev); return; }
+    if (hitLensEdge(p)) { g.drag = 'lensd'; tryCapture(ev); return; }
     if (hitLens(p)) { g.drag = 'lens'; tryCapture(ev); return; }
     if (hitScreen(p)) { g.drag = 'screen'; tryCapture(ev); return; }
   }
@@ -820,6 +900,7 @@
       var lo = Math.max(g.objX + 2.0, 30.0), hi = Math.min(g.screenX - 2.0, 100.0);
       if (hi > lo) g.lensX = clamp(S2X(p.x), lo, hi);
     } else if (g.drag === 'screen') g.screenX = clamp(S2X(p.x), g.lensX + 2.0, 127.0);
+    else if (g.drag === 'lensd') g.lensR = clamp(Math.abs(p.y - L.axisY) / L.scale, LENS_R_MIN, LENS_R_MAX);
     else if (g.drag === 'f') setFFromX(p.x);
     else if (g.drag === 'preview') {
       g.previewX = p.x - g.previewDragDX;
@@ -842,12 +923,13 @@
     if (g.showPreview && hit(p, R.previewHeader)) cur = 'move';
     else if (g.showPreview && hit(p, R.preview)) cur = 'default';
     else if (hit(p, R.btnRays) || hit(p, R.btnReset) || hit(p, R.btnHelp) || hit(p, R.btnFull) ||
-      hit(p, R.btnCopy) || hit(p, R.btnSource) || hit(p, R.slider) ||
+      hit(p, R.btnCopy) || hit(p, R.btnSource) || hit(p, R.btnParams) || hit(p, R.slider) ||
       hit(p, R.optRays) || hit(p, R.optRay1) || hit(p, R.optRay2) || hit(p, R.optRay3) ||
       hit(p, R.optNormal) || hit(p, R.optGuides) || hit(p, R.optPreview)) cur = 'pointer';
     else {
       var oh = hitObject(p);
       if (oh === 2) cur = 'ns-resize';
+      else if (hitLensEdge(p)) cur = 'ns-resize';
       else if (oh === 1 || hitLens(p) || hitScreen(p)) cur = 'ew-resize';
     }
     cvs.style.cursor = cur;
@@ -880,6 +962,33 @@
     else if (k === 'r' || k === 'R') { resetSim(); }
     else if (k === '+' || k === '=') { g.f = clamp(g.f + 0.5, F_MIN, F_MAX); schedule(); }
     else if (k === '-') { g.f = clamp(g.f - 0.5, F_MIN, F_MAX); schedule(); }
+  }
+
+  function openParamModal() {
+    var c = compute();
+    var el = document.getElementById('paramModal');
+    if (!el) return;
+    document.getElementById('inF').value = g.f.toFixed(1);
+    document.getElementById('inU').value = c.u.toFixed(1);
+    document.getElementById('inV').value = c.state === 1 ? c.v.toFixed(1) : '';
+    document.getElementById('inD').value = (2 * g.lensR).toFixed(1);
+    el.style.display = 'flex';
+  }
+  function closeParamModal() {
+    var el = document.getElementById('paramModal');
+    if (el) el.style.display = 'none';
+  }
+  function applyParamModal() {
+    var f = parseFloat(document.getElementById('inF').value);
+    var u = parseFloat(document.getElementById('inU').value);
+    var v = parseFloat(document.getElementById('inV').value);
+    var D = parseFloat(document.getElementById('inD').value);
+    if (isFinite(f)) g.f = clamp(f, F_MIN, F_MAX);
+    if (isFinite(u) && u >= 1) g.objX = clamp(g.lensX - u, 3.0, g.lensX - 2.0);
+    if (isFinite(v) && v >= 1) g.screenX = clamp(g.lensX + v, g.lensX + 2.0, 127.0);
+    if (isFinite(D) && D >= LENS_R_MIN * 2) g.lensR = clamp(D / 2.0, LENS_R_MIN, LENS_R_MAX);
+    closeParamModal();
+    schedule();
   }
 
   function openHelp() {
@@ -995,6 +1104,15 @@
   /* expose a little for debugging */
   window.__lens = { state: g, draw: draw };
   window.__setFullscreen = function (v) { g.fullscreen = !!v; schedule(); };
+
+  (function setupParamModal() {
+    var m = document.getElementById('paramModal');
+    var ok = document.getElementById('paramApply');
+    var cancel = document.getElementById('paramCancel');
+    if (ok) ok.addEventListener('click', applyParamModal);
+    if (cancel) cancel.addEventListener('click', closeParamModal);
+    if (m) m.addEventListener('click', function (e) { if (e.target === m) closeParamModal(); });
+  })();
 
   fit();
   draw();

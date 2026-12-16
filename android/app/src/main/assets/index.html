@@ -66,7 +66,7 @@
     justify-content: flex-end;
     margin-top: 10px;
   }
-  #helpModal button {
+  #helpModal button, #paramModal button {
     border: 0;
     border-radius: 8px;
     background: #2563eb;
@@ -77,6 +77,41 @@
     cursor: pointer;
     touch-action: manipulation;
   }
+  #paramModal {
+    position: fixed;
+    inset: 0;
+    z-index: 21;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: rgba(15, 23, 42, 0.45);
+  }
+  #paramModal .card {
+    width: 100%;
+    max-width: 460px;
+    box-sizing: border-box;
+    padding: 20px 22px;
+    border-radius: 16px;
+    background: #ffffff;
+    color: #334155;
+    font-size: 15px;
+    line-height: 1.6;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  }
+  #paramModal h2 { margin: 0 0 10px; color: #0f172a; font-size: 20px; }
+  #paramModal label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
+  #paramModal input {
+    width: 130px;
+    padding: 7px 10px;
+    font-size: 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    color: #0f172a;
+    background: #f8fafc;
+  }
+  #paramModal .btn-row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+  #paramModal .btn-row button.ghost { background: #e2e8f0; color: #334155; }
 </style>
 </head>
 <body>
@@ -88,9 +123,10 @@
   <div class="card">
     <h2 id="helpTitle">操作说明</h2>
     <p>• 拖动红色光源（F / 箭头）：左右移动；拖顶端：改变物高</p>
-    <p>• 拖动蓝色透镜：改变物距（焦距保持不变）</p>
-    <p>• 拖动白色光屏：承接实像，观察清晰与模糊</p>
+    <p>• 拖动蓝色透镜：改变物距（焦距保持不变）；拖透镜上下边缘：改变透镜口径 D</p>
+    <p>• 拖动白色光屏：承接实像，观察清晰与模糊（离焦越远越晕并溢出光屏）</p>
     <p>• 底部滑块 / 滚轮（指向透镜）：调节焦距</p>
+    <p>• 底部「参数」按钮：直接输入 f / u / v / 口径 D</p>
     <p>• 右上角“显示选项”：分别开关三条特殊光线、折射法线、辅助线</p>
     <p>• 空格：快速显示/隐藏光路图；1/2/3：分别开关三条光线</p>
     <p>• N：法线；G：辅助线；S：切换光源形状（F / 箭头）；P：光屏预览</p>
@@ -100,6 +136,20 @@
     <p>• “复制图像”或 Ctrl+C：把当前画面复制到剪贴板，方便粘贴到作业/PPT</p>
     <p style="margin-top:14px;color:#64748b">采用薄透镜近轴近似；法线按薄透镜模型画为垂直于透镜平面的方向。<br>像距 v 为负表示虚像，像与物在透镜同侧。</p>
     <div class="close-row"><button type="button" id="helpClose">知道了</button></div>
+  </div>
+</div>
+
+<div id="paramModal" role="dialog" aria-modal="true" aria-labelledby="paramTitle">
+  <div class="card">
+    <h2 id="paramTitle">参数设置</h2>
+    <label>焦距 f (cm) <input id="inF" type="number" step="0.1" min="4" max="30" inputmode="decimal"></label>
+    <label>物距 u (cm) <input id="inU" type="number" step="0.1" min="1" inputmode="decimal"></label>
+    <label>像距 v (cm) <input id="inV" type="number" step="0.1" min="1" inputmode="decimal"></label>
+    <label>透镜口径 D (cm) <input id="inD" type="number" step="0.1" min="3.6" max="15" inputmode="decimal"></label>
+    <div class="btn-row">
+      <button type="button" class="ghost" id="paramCancel">取消</button>
+      <button type="button" id="paramApply">应用</button>
+    </div>
   </div>
 </div>
 
