@@ -109,4 +109,4 @@ Windows 7 兼容构建：
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 jingyu
+[MIT](LICENSE) © 2026 yefield
