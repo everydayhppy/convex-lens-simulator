@@ -5,6 +5,7 @@
 #include <windowsx.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 #define BENCH_CM 130.0
@@ -12,9 +13,15 @@
 #define F_MAX 30.0
 #define SUPERSAMPLE 2
 #define PREVIEW_W 230
-#define PREVIEW_H 248
+#define PREVIEW_H 220
+#define LENS_R_MIN 1.8
+#define LENS_R_MAX 7.5
+#define ID_EDIT_F 101
+#define ID_EDIT_U 102
+#define ID_EDIT_V 103
+#define ID_EDIT_D 104
 
-enum { DRAG_NONE = 0, DRAG_OBJ, DRAG_OBJH, DRAG_LENS, DRAG_SCREEN, DRAG_F, DRAG_PREVIEW };
+enum { DRAG_NONE = 0, DRAG_OBJ, DRAG_OBJH, DRAG_LENS, DRAG_SCREEN, DRAG_F, DRAG_PREVIEW, DRAG_LENSD };
 
 static HWND  g_hwnd;
 static int   g_W = 1280, g_H = 820;
@@ -23,6 +30,7 @@ static int   g_axisY = 447, g_canvasTop = 64, g_canvasBottom = 702;
 
 static double g_objX = 28.0, g_lensX = 58.0, g_screenX = 73.0;
 static double g_f = 10.0, g_objH = 2.5;
+static double g_lensR = 3.4; /* 透镜半口径（cm），可拖动上下边缘调整 */
 static int    g_showRays = 1;
 static int    g_showRay1 = 1, g_showRay2 = 1, g_showRay3 = 1;
 static int    g_showNormal = 0;
@@ -47,6 +55,11 @@ static int   g_backW, g_backH;
 static RECT g_btnRays, g_btnReset, g_btnHelp, g_btnFull, g_btnCopy, g_btnSource, g_slider;
 static RECT g_optRays, g_optRay1, g_optRay2, g_optRay3, g_optNormal, g_optGuides, g_optPreview;
 static RECT g_previewRect, g_previewHeader;
+static void SyncEditFields(void);
+static RECT g_edF, g_edU, g_edV, g_edD;
+static HWND g_hEdF, g_hEdU, g_hEdV, g_hEdD;
+static WNDPROC g_oldEditProc;
+static int g_inSync = 0;
 
 typedef struct {
     double u, v, m, hi;
@@ -74,6 +87,7 @@ static void ResetSim(void) {
     g_screenX = 73.0;
     g_f = 10.0;
     g_objH = 2.5;
+    g_lensR = 3.4;
     g_showRays = 1;
     g_showRay1 = 1;
     g_showRay2 = 1;
@@ -95,19 +109,19 @@ static void UpdateMetrics(void) {
     g_left = 10.0;
     g_scale = (g_W - 20.0) / BENCH_CM;
     g_canvasTop = 64;
-    g_canvasBottom = g_H - 118;
+    g_canvasBottom = g_H - 176;
     g_axisY = g_canvasTop + (int)((g_canvasBottom - g_canvasTop) * 0.60);
 
-    g_btnRays  = (RECT){ 24, g_H - 104, 176, g_H - 72 };
-    g_btnReset = (RECT){ 188, g_H - 104, 288, g_H - 72 };
-    g_btnHelp  = (RECT){ 300, g_H - 104, 400, g_H - 72 };
-    g_btnFull  = (RECT){ 412, g_H - 104, 512, g_H - 72 };
-    g_btnCopy  = (RECT){ 524, g_H - 104, 624, g_H - 72 };
-    g_btnSource = (RECT){ 636, g_H - 104, 768, g_H - 72 };
+    g_btnRays  = (RECT){ 24, g_H - 160, 176, g_H - 128 };
+    g_btnReset = (RECT){ 188, g_H - 160, 288, g_H - 128 };
+    g_btnHelp  = (RECT){ 300, g_H - 160, 400, g_H - 128 };
+    g_btnFull  = (RECT){ 412, g_H - 160, 512, g_H - 128 };
+    g_btnCopy  = (RECT){ 524, g_H - 160, 624, g_H - 128 };
+    g_btnSource = (RECT){ 636, g_H - 160, 768, g_H - 128 };
 
     if (!g_previewInit) {
         g_previewX = g_W - PREVIEW_W - 18;
-        g_previewY = 292;
+        g_previewY = 280;
         g_previewInit = 1;
     }
     if (g_previewX < 8) g_previewX = 8;
@@ -119,8 +133,17 @@ static void UpdateMetrics(void) {
 
     g_slider.left  = 230;
     g_slider.right = g_W - 60;
-    g_slider.top   = g_H - 60;
-    g_slider.bottom= g_H - 28;
+    g_slider.top   = g_H - 112;
+    g_slider.bottom= g_H - 84;
+
+    g_edF = (RECT){ 82, g_H - 70, 160, g_H - 40 };
+    g_edU = (RECT){ 234, g_H - 70, 312, g_H - 40 };
+    g_edV = (RECT){ 386, g_H - 70, 464, g_H - 40 };
+    g_edD = (RECT){ 546, g_H - 70, 630, g_H - 40 };
+    if (g_hEdF) MoveWindow(g_hEdF, g_edF.left, g_edF.top, g_edF.right - g_edF.left, g_edF.bottom - g_edF.top, TRUE);
+    if (g_hEdU) MoveWindow(g_hEdU, g_edU.left, g_edU.top, g_edU.right - g_edU.left, g_edU.bottom - g_edU.top, TRUE);
+    if (g_hEdV) MoveWindow(g_hEdV, g_edV.left, g_edV.top, g_edV.right - g_edV.left, g_edV.bottom - g_edV.top, TRUE);
+    if (g_hEdD) MoveWindow(g_hEdD, g_edD.left, g_edD.top, g_edD.right - g_edD.left, g_edD.bottom - g_edD.top, TRUE);
 
     int ox = g_W - 304;
     int oy = 74;
@@ -475,7 +498,7 @@ static void DrawFocal(HDC dc) {
 
 static void DrawLens(HDC dc) {
     int lx = X2S(g_lensX);
-    int hh = (int)(6.5 * g_scale);
+    int hh = (int)(g_lensR * g_scale);
     int bulge = (int)(1.25 * g_scale);
     if (bulge < 7) bulge = 7;
     POINT pts[84];
@@ -516,12 +539,15 @@ static void DrawLens(HDC dc) {
     DeleteObject(p);
 
     DashC(dc, lx, g_axisY - hh, lx, g_axisY + hh, RGB(147, 197, 253));
-    DrawStrC(dc, lx, g_axisY - hh - 26, L"凸透镜", RGB(37, 99, 235), g_fBold);
+    /* 上下口径拖动手柄 */
+    LineC(dc, lx - 12, g_axisY - hh, lx + 12, g_axisY - hh, RGB(37, 99, 235), 4);
+    LineC(dc, lx - 12, g_axisY + hh, lx + 12, g_axisY + hh, RGB(37, 99, 235), 4);
+    DrawStrC(dc, lx, g_axisY - hh - 26, L"凸透镜（拖上下边调口径）", RGB(37, 99, 235), g_fBold);
 }
 
 static void DrawNormals(HDC dc, Calc c) {
     int lx = X2S(g_lensX);
-    int hh = (int)(6.5 * g_scale);
+    int hh = (int)(g_lensR * g_scale);
     int ext = (int)(3.2 * g_scale);
     COLORREF nc = RGB(100, 116, 139);
 
@@ -531,7 +557,7 @@ static void DrawNormals(HDC dc, Calc c) {
     int n = 0;
     if (g_showRay1) ys[n++] = g_axisY - (int)(g_objH * g_scale);
     double y3 = -g_objH * g_f / (c.u - g_f);
-    if (g_showRay3 && fabs(y3) <= 6.4) ys[n++] = Y2S(y3);
+    if (g_showRay3 && fabs(y3) <= g_lensR * 0.95) ys[n++] = Y2S(y3);
 
     for (int i = 0; i < n; i++) {
         int y = ys[i];
@@ -580,7 +606,7 @@ static void DrawRays(HDC dc, Calc c) {
 
     /* Ray 3: through front focal point, emerges parallel */
     double y3 = -g_objH * g_f / (c.u - g_f);
-    if (g_showRay3 && fabs(y3) <= 6.4) {
+    if (g_showRay3 && fabs(y3) <= g_lensR * 0.95) {
         int py3 = Y2S(y3);
         RaySeg(dc, ox, oy, lx, py3, c3, 2, 0.55);
         RaySeg(dc, lx, py3, rx, py3, c3, 2, 0.50);
@@ -590,7 +616,7 @@ static void DrawRays(HDC dc, Calc c) {
         /* backward extensions to the virtual image */
         if (g_showRay1) DashC(dc, lx, oy, ix, iy, RGB(251, 191, 36));
         if (g_showRay2) DashC(dc, lx, g_axisY, ix, iy, RGB(110, 231, 183));
-        if (g_showRay3 && fabs(y3) <= 6.4)
+        if (g_showRay3 && fabs(y3) <= g_lensR * 0.95)
             DashC(dc, lx, Y2S(y3), ix, iy, RGB(147, 197, 253));
     }
 }
@@ -620,6 +646,70 @@ static void DrawObject(HDC dc) {
     DeleteObject(b);
 
     DrawStrC(dc, cx, tip - 30, g_srcType == 0 ? L"光源 F" : L"光源", RGB(220, 38, 38), g_fBold);
+}
+
+static void FillSourceShape(HDC dc, int x, int axisY, int tipY, int type, COLORREF col) {
+    int h = abs(tipY - axisY);
+    if (h < 3) return;
+    int w = (int)(h * 0.62);
+    if (w < 6) w = 6;
+    int t = (int)(h * 0.16);
+    if (t < 2) t = 2;
+    int ytop = tipY < axisY ? tipY : axisY;
+    int ybot = tipY < axisY ? axisY : tipY;
+    if (type == 0) {
+        FillC(dc, (RECT){ x - t / 2, ytop, x + t / 2, ybot }, col);
+        int dir = (tipY < axisY) ? 1 : -1;
+        int xa = x, xb = x + dir * w;
+        if (xa > xb) { int tmp = xa; xa = xb; xb = tmp; }
+        FillC(dc, (RECT){ xa, tipY - t / 2, xb, tipY + t / 2 }, col);
+        int mid = (axisY + tipY) / 2;
+        int mxb = x + dir * (w * 2 / 3);
+        int mxa = mxb < x ? mxb : x;
+        int mx2 = mxb < x ? x : mxb;
+        FillC(dc, (RECT){ mxa, mid - t / 2, mx2, mid + t / 2 }, col);
+    } else {
+        FillC(dc, (RECT){ x - t / 2, ytop, x + t / 2, ybot }, col);
+        POINT p[3];
+        int ah = (int)(h * 0.35);
+        if (ah > h) ah = h;
+        int aw = (int)(ah * 0.6) + 2;
+        int dir = (tipY < axisY) ? 1 : -1;
+        p[0].x = x; p[0].y = tipY;
+        p[1].x = x - aw; p[1].y = tipY + dir * ah;
+        p[2].x = x + aw; p[2].y = tipY + dir * ah;
+        HBRUSH b = CreateSolidBrush(col);
+        HPEN pen = CreatePen(PS_SOLID, 1, col);
+        HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, pen);
+        Polygon(dc, p, 3);
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(b);
+        DeleteObject(pen);
+    }
+}
+
+static void DrawDefocusShape(HDC dc, int x, int axisY, int tipY, int type,
+                              COLORREF col, int thick, double blurPx, double alpha, COLORREF bg) {
+    (void)thick;
+    if (alpha <= 0.01) return;
+    if (blurPx < 0.8) {
+        COLORREF c2 = alpha >= 0.99 ? col : blendc(bg, col, alpha);
+        FillSourceShape(dc, x, axisY, tipY, type, c2);
+        return;
+    }
+    int n = 140;
+    for (int i = 0; i < n; i++) {
+        double rr = sqrt((i + 0.5) / n);
+        double ang = i * 2.399963229728653;
+        int dx = (int)(blurPx * rr * cos(ang));
+        int dy = (int)(blurPx * rr * sin(ang));
+        double a = alpha * 0.085 * (1.0 - 0.45 * rr);
+        COLORREF c2 = blendc(bg, col, clampd(a, 0.0, 1.0));
+        FillSourceShape(dc, x + dx, axisY + dy, tipY + dy, type, c2);
+    }
+    COLORREF cc = blendc(bg, col, clampd(alpha * 0.35, 0.0, 1.0));
+    FillSourceShape(dc, x, axisY, tipY, type, cc);
 }
 
 static void DrawScreen(HDC dc, Calc c, int focused) {
@@ -657,17 +747,24 @@ static void DrawScreen(HDC dc, Calc c, int focused) {
 
     if (c.state == 1) {
         double d = g_screenX - g_lensX;
-        double blur = 6.5 * fabs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
-        if (blur > 6.0) blur = 6.0;
+        double blurCm = g_lensR * fabs(d - c.v) / (fabs(c.v) > 0.05 ? fabs(c.v) : 0.05);
+        if (blurCm > 30.0) blurCm = 30.0;
+        double blurPx = blurCm * g_scale;
+        double q = blurCm / (2.0 * g_lensR);
+        double atten = 1.0 / (1.0 + q * q);
+        if (atten < 0.05) atten = 0.05;
         int tipY = g_axisY - (int)(c.hi * g_scale);
-        int blurPx = (int)(blur * 4.0);
+        /* 溢出光屏的柔光晕 */
+        SaveDC(dc);
+        IntersectClipRect(dc, sx - 48, top - 26, sx + 48, bot + 26);
+        DrawDefocusShape(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 3,
+                         blurPx + 2.0, atten * 0.38, RGB(246, 248, 251));
+        RestoreDC(dc, -1);
+        /* 光屏面上截取的像 */
         SaveDC(dc);
         IntersectClipRect(dc, sx - 9, top, sx + 9, bot);
-        if (blurPx < 1) {
-            DrawSourcePx(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4, 0);
-        } else {
-            DrawBlurredSource(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4, blurPx);
-        }
+        DrawDefocusShape(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4,
+                         blurPx, atten, RGB(255, 255, 255));
         RestoreDC(dc, -1);
     }
 }
@@ -713,37 +810,41 @@ static void DrawPreview(HDC dc, Calc c, int focused) {
 
     if (c.state == 1) {
         double d = g_screenX - g_lensX;
-        double blur = 6.5 * fabs(d - c.v) / (c.v > 0.05 ? c.v : 0.05);
-        if (blur > 6.0) blur = 6.0;
-        int oversize = fabs(c.hi) > 9.0;
-        double span;
-        if (oversize) {
-            span = 18.0; /* 超出光屏：按屏高显示，画面自然被裁切 */
-        } else {
-            span = fabs(c.hi) * 1.3;
-            if (span < 1.2) span = 1.2;
-        }
-        double pxPerCm = (double)sh2 / span;
+        double blurCm = g_lensR * fabs(d - c.v) / (fabs(c.v) > 0.05 ? fabs(c.v) : 0.05);
+        if (blurCm > 30.0) blurCm = 30.0;
+        /* 光屏高 18cm：小像放大到屏高约 77%，大像按真实比例溢出裁切 */
+        double pxPerCm;
+        if (fabs(c.hi) < 7.2 && fabs(c.hi) > 0.1)
+            pxPerCm = (double)sh2 * 0.40 / fabs(c.hi);
+        else
+            pxPerCm = (double)sh2 / 18.0;
+        double blurPx = blurCm * pxPerCm;
+        double q = blurCm / (2.0 * g_lensR);
+        double atten = 1.0 / (1.0 + q * q);
+        if (atten < 0.05) atten = 0.05;
         int cy = sy0 + sh2 / 2;
         int baseY = cy;
-        if (!oversize) baseY = cy + (int)(c.hi * pxPerCm / 2.0); /* 把像的包围框垂直居中 */
-        int tipY = baseY - (int)(c.hi * pxPerCm);
-        int bp = (int)(blur * 4.0);
+        int tipY = cy - (int)(c.hi * pxPerCm);
         int drawX = sx0 + sw / 2;
         if (g_srcType == 0) {
             int hh = abs(tipY - baseY);
             int fw = hh * 62 / 100;
             if (fw < 8) fw = 8;
             int dir = (tipY < baseY) ? 1 : -1;
-            drawX -= dir * fw / 2; /* 预览里把 F 的包围框居中 */
+            drawX -= dir * fw / 2;
         }
+        /* 1) 先画溢出光屏的柔和光晕（落在面板上） */
+        SaveDC(dc);
+        IntersectClipRect(dc, bx + 1, by + 1, bx + bw - 1, by + bh - 1);
+        DrawDefocusShape(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 4,
+                         blurPx, atten * 0.42, RGB(248, 250, 252));
+        RestoreDC(dc, -1);
+        /* 2) 重画白色屏面，再把光屏范围内截取的像画上去 */
+        RoundBox(dc, scr, 2, RGB(255, 255, 255), RGB(203, 213, 225), 1);
         SaveDC(dc);
         IntersectClipRect(dc, scr.left + 1, scr.top + 1, scr.right - 1, scr.bottom - 1);
-        if (bp < 1) {
-            DrawSourcePx(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5, 0);
-        } else {
-            DrawBlurredSource(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5, bp);
-        }
+        DrawDefocusShape(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5,
+                         blurPx, atten, RGB(255, 255, 255));
         RestoreDC(dc, -1);
     } else if (c.state == 2) {
         DrawStrC(dc, sx0 + sw / 2, sy0 + sh2 / 2 - 12, L"虚像", RGB(148, 163, 184), g_fSmall);
@@ -766,9 +867,9 @@ static void DrawImage(HDC dc, Calc c, int focused) {
 }
 
 static void DrawInfoPanel(HDC dc, Calc c) {
-    RECT sh = { 19, 77, 409, 273 };
+    RECT sh = { 19, 77, 409, 303 };
     RoundBox(dc, sh, 12, RGB(226, 232, 240), RGB(226, 232, 240), 1);
-    RECT r = { 16, 74, 406, 270 };
+    RECT r = { 16, 74, 406, 300 };
     RoundBox(dc, r, 12, RGB(255, 255, 255), RGB(203, 213, 225), 1);
 
     DrawStr(dc, 32, 84, L"实时数据", RGB(15, 23, 42), g_fHead);
@@ -781,6 +882,11 @@ static void DrawInfoPanel(HDC dc, Calc c) {
 
     DrawStr(dc, lx, y, L"焦距 f", RGB(71, 85, 105), g_fSmall);
     swprintf(buf, 64, L"%.1f cm", g_f);
+    DrawStr(dc, vx, y, buf, RGB(15, 23, 42), g_fValue);
+    y += step;
+
+    DrawStr(dc, lx, y, L"透镜口径 D", RGB(71, 85, 105), g_fSmall);
+    swprintf(buf, 64, L"%.1f cm（半径 %.1f）", 2.0 * g_lensR, g_lensR);
     DrawStr(dc, vx, y, buf, RGB(15, 23, 42), g_fValue);
     y += step;
 
@@ -874,7 +980,7 @@ static void DrawOptions(HDC dc) {
 }
 
 static void DrawBottom(HDC dc) {
-    RECT bar = { 0, g_H - 118, g_W, g_H };
+    RECT bar = { 0, g_H - 176, g_W, g_H };
     FillC(dc, bar, RGB(241, 245, 249));
     LineC(dc, 0, bar.top, g_W, bar.top, RGB(203, 213, 225), 1);
 
@@ -922,8 +1028,16 @@ static void DrawBottom(HDC dc) {
     DeleteObject(kb);
     DeleteObject(kp);
 
-    DrawStr(dc, 24, g_H - 24,
-        L"拖动：光源 / 透镜 / 光屏　·　拖顶端调物高　·　滚轮：调焦距　·　空格：光路图　·　F11：全屏　·　R：重置　·　S：换光源　·　P：预览",
+    int ey = g_H - 70;
+    DrawStr(dc, 24, ey + 6, L"f (cm)", RGB(71, 85, 105), g_fSmall);
+    DrawStr(dc, 176, ey + 6, L"u (cm)", RGB(71, 85, 105), g_fSmall);
+    DrawStr(dc, 328, ey + 6, L"v (cm)", RGB(71, 85, 105), g_fSmall);
+    DrawStr(dc, 468, ey + 6, L"口径 D (cm)", RGB(71, 85, 105), g_fSmall);
+    DrawStr(dc, 648, ey + 6, L"直接输入数值回车生效；也可拖动光源 / 透镜 / 光屏，拖透镜上下边调口径",
+        RGB(100, 116, 139), g_fSmall);
+
+    DrawStr(dc, 24, g_H - 30,
+        L"空格：光路图　·　F11：全屏　·　R：重置　·　S：换光源　·　P：预览　·　滚轮：焦距",
         RGB(100, 116, 139), g_fSmall);
 }
 
@@ -945,7 +1059,7 @@ static void DrawToast(HDC dc) {
 static void DrawTitle(HDC dc) {
     DrawStr(dc, 24, 14, L"凸透镜成像模拟器", RGB(15, 23, 42), g_fTitle);
     DrawStr(dc, 26, 46, L"薄透镜公式  1/f = 1/u + 1/v　·　拖动探究", RGB(100, 116, 139), g_fSmall);
-    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.3.1", RGB(148, 163, 184), g_fSmall);
+    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.4.0", RGB(148, 163, 184), g_fSmall);
 }
 
 static void DrawAll(HDC dc) {
@@ -979,6 +1093,7 @@ static void DrawAll(HDC dc) {
     DrawOptions(dc);
     DrawBottom(dc);
     DrawPreview(dc, c, focused);
+    SyncEditFields();
     DrawToast(dc);
 }
 
@@ -1006,8 +1121,15 @@ static int HitObject(int mx, int my) {
 
 static int HitLens(int mx, int my) {
     int lx = X2S(g_lensX);
-    int hh = (int)(6.8 * g_scale);
+    int hh = (int)(g_lensR * g_scale);
     return (abs(mx - lx) <= 26 && my >= g_axisY - hh && my <= g_axisY + hh);
+}
+
+static int HitLensEdge(int mx, int my) {
+    int lx = X2S(g_lensX);
+    int hh = (int)(g_lensR * g_scale);
+    if (abs(mx - lx) > 26) return 0;
+    return (abs(my - (g_axisY - hh)) <= 10 || abs(my - (g_axisY + hh)) <= 10);
 }
 
 static int HitScreen(int mx, int my) {
@@ -1016,13 +1138,75 @@ static int HitScreen(int mx, int my) {
     return (abs(mx - sx) <= 22 && my >= g_axisY - sh && my <= g_axisY + sh);
 }
 
+static void ApplyEditField(HWND h) {
+    if (!h) return;
+    wchar_t buf[64];
+    GetWindowTextW(h, buf, 64);
+    wchar_t *endp = NULL;
+    double v = wcstod(buf, &endp);
+    if (endp == buf) return;
+    int id = GetDlgCtrlID(h);
+    if (id == ID_EDIT_F) {
+        g_f = clampd(v, F_MIN, F_MAX);
+    } else if (id == ID_EDIT_U) {
+        if (v >= 1.0) g_objX = clampd(g_lensX - v, 3.0, g_lensX - 2.0);
+    } else if (id == ID_EDIT_V) {
+        if (v >= 1.0) g_screenX = clampd(g_lensX + v, g_lensX + 2.0, 127.0);
+    } else if (id == ID_EDIT_D) {
+        if (v >= LENS_R_MIN * 2.0) g_lensR = clampd(v * 0.5, LENS_R_MIN, LENS_R_MAX);
+    }
+    InvalidateRect(g_hwnd, NULL, FALSE);
+    SyncEditFields();
+}
+
+static LRESULT CALLBACK EditProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_SETFOCUS) {
+        LRESULT r = CallWindowProcW(g_oldEditProc, h, msg, wp, lp);
+        SendMessageW(h, EM_SETSEL, 0, -1);
+        return r;
+    }
+    if (msg == WM_KEYDOWN && wp == VK_RETURN) {
+        ApplyEditField(h);
+        SetFocus(GetParent(h));
+        return 0;
+    }
+    if (msg == WM_CHAR) {
+        wchar_t ch = (wchar_t)wp;
+        if (ch >= 32) {
+            if (!((ch >= '0' && ch <= '9') || ch == '.' || ch == '-')) return 0;
+        }
+    }
+    return CallWindowProcW(g_oldEditProc, h, msg, wp, lp);
+}
+
+static void SyncEditFields(void) {
+    if (g_inSync || !g_hEdF) return;
+    g_inSync = 1;
+    Calc c = Compute();
+    wchar_t buf[64];
+    HWND hs[4] = { g_hEdF, g_hEdU, g_hEdV, g_hEdD };
+    for (int i = 0; i < 4; i++) {
+        if (!hs[i] || GetFocus() == hs[i]) continue;
+        buf[0] = 0;
+        if (i == 0) swprintf(buf, 64, L"%.1f", g_f);
+        else if (i == 1) swprintf(buf, 64, L"%.1f", c.u);
+        else if (i == 2) { if (c.state == 1) swprintf(buf, 64, L"%.1f", c.v); else buf[0] = 0; }
+        else swprintf(buf, 64, L"%.1f", 2.0 * g_lensR);
+        wchar_t cur[64];
+        GetWindowTextW(hs[i], cur, 64);
+        if (wcscmp(cur, buf) != 0) SetWindowTextW(hs[i], buf);
+    }
+    g_inSync = 0;
+}
+
 static void ShowHelp(void) {
     MessageBoxW(g_hwnd,
         L"操作说明\n\n"
         L"• 拖动红色光源（F / 箭头）：左右移动；拖顶端：改变物高\n"
-        L"• 拖动蓝色透镜：改变物距（焦距保持不变）\n"
-        L"• 拖动白色光屏：承接实像，观察清晰与模糊\n"
+        L"• 拖动蓝色透镜：改变物距（焦距保持不变）；拖透镜上下边缘：改变透镜口径 D\n"
+        L"• 拖动白色光屏：承接实像，观察清晰与模糊（离焦越远越晕并溢出光屏）\n"
         L"• 底部滑块 / 滚轮（指向透镜）：调节焦距\n"
+        L"• 底部输入框：直接输入 f / u / v / 口径 D，回车生效\n"
         L"• 右上角“显示选项”：分别开关三条特殊光线、折射法线、辅助线\n"
         L"• 空格：快速显示/隐藏光路图；1/2/3：分别开关三条光线\n"
         L"• N：法线；G：辅助线；S：切换光源形状（F / 箭头）；P：光屏预览\n"
@@ -1063,12 +1247,33 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_fBold  = MakeFont(18, FW_BOLD);
         g_fValue = MakeFont(19, FW_BOLD);
         ReleaseDC(NULL, dc);
+        g_hEdF = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_RIGHT | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+            82, g_H - 70, 78, 30, hwnd, (HMENU)(INT_PTR)ID_EDIT_F, GetModuleHandleW(NULL), NULL);
+        g_hEdU = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_RIGHT | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+            234, g_H - 70, 78, 30, hwnd, (HMENU)(INT_PTR)ID_EDIT_U, GetModuleHandleW(NULL), NULL);
+        g_hEdV = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_RIGHT | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+            386, g_H - 70, 78, 30, hwnd, (HMENU)(INT_PTR)ID_EDIT_V, GetModuleHandleW(NULL), NULL);
+        g_hEdD = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_RIGHT | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+            546, g_H - 70, 84, 30, hwnd, (HMENU)(INT_PTR)ID_EDIT_D, GetModuleHandleW(NULL), NULL);
+        g_oldEditProc = (WNDPROC)SetWindowLongPtrW(g_hEdF, GWLP_WNDPROC, (LONG_PTR)EditProc);
+        SetWindowLongPtrW(g_hEdU, GWLP_WNDPROC, (LONG_PTR)EditProc);
+        SetWindowLongPtrW(g_hEdV, GWLP_WNDPROC, (LONG_PTR)EditProc);
+        SetWindowLongPtrW(g_hEdD, GWLP_WNDPROC, (LONG_PTR)EditProc);
+        SendMessageW(g_hEdF, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
+        SendMessageW(g_hEdU, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
+        SendMessageW(g_hEdV, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
+        SendMessageW(g_hEdD, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
         UpdateMetrics();
+        SyncEditFields();
         return 0;
     }
     case WM_SIZE:
         UpdateMetrics();
         InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_COMMAND:
+        if (HIWORD(wp) == EN_KILLFOCUS && LOWORD(wp) >= ID_EDIT_F && LOWORD(wp) <= ID_EDIT_D)
+            ApplyEditField((HWND)lp);
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -1194,6 +1399,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetCapture(hwnd);
             return 0;
         }
+        if (HitLensEdge(mx, my)) {
+            g_drag = DRAG_LENSD;
+            SetCapture(hwnd);
+            return 0;
+        }
         if (HitLens(mx, my)) {
             g_drag = DRAG_LENS;
             SetCapture(hwnd);
@@ -1226,6 +1436,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd, NULL, FALSE);
         } else if (g_drag == DRAG_F) {
             SetFFromX(mx);
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (g_drag == DRAG_LENSD) {
+            g_lensR = clampd(fabs((double)(my - g_axisY)) / g_scale, LENS_R_MIN, LENS_R_MAX);
             InvalidateRect(hwnd, NULL, FALSE);
         } else if (g_drag == DRAG_PREVIEW) {
             g_previewX = mx - g_previewDragDX;
