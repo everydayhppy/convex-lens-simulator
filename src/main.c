@@ -43,6 +43,7 @@ static WINDOWPLACEMENT g_savedPlace;
 static int    g_drag = DRAG_NONE;
 static int    g_srcType = 0; /* 0 = F light source, 1 = arrow */
 static int    g_showPreview = 1;
+static int    g_showScreen = 1;
 static int    g_previewX = 0, g_previewY = 0;
 static int    g_previewDragDX = 0, g_previewDragDY = 0;
 static int    g_previewInit = 0;
@@ -52,7 +53,7 @@ static HDC   g_backDC;
 static HBITMAP g_backBmp;
 static int   g_backW, g_backH;
 
-static RECT g_btnRays, g_btnReset, g_btnHelp, g_btnFull, g_btnCopy, g_btnSource, g_slider;
+static RECT g_btnRays, g_btnReset, g_btnHelp, g_btnFull, g_btnCopy, g_btnSource, g_btnScreen, g_slider;
 static RECT g_optRays, g_optRay1, g_optRay2, g_optRay3, g_optNormal, g_optGuides, g_optPreview;
 static RECT g_previewRect, g_previewHeader;
 static void SyncEditFields(void);
@@ -89,6 +90,7 @@ static void ResetSim(void) {
     g_objH = 2.5;
     g_lensR = 3.4;
     g_showRays = 1;
+    g_showScreen = 1;
     g_showRay1 = 1;
     g_showRay2 = 1;
     g_showRay3 = 1;
@@ -96,6 +98,7 @@ static void ResetSim(void) {
     g_showGuides = 1;
     g_srcType = 0;
     g_showPreview = 1;
+    g_showScreen = 1;
     g_drag = DRAG_NONE;
 }
 
@@ -118,6 +121,7 @@ static void UpdateMetrics(void) {
     g_btnFull  = (RECT){ 412, g_H - 160, 512, g_H - 128 };
     g_btnCopy  = (RECT){ 524, g_H - 160, 624, g_H - 128 };
     g_btnSource = (RECT){ 636, g_H - 160, 768, g_H - 128 };
+    g_btnScreen = (RECT){ 780, g_H - 160, 880, g_H - 128 };
 
     if (!g_previewInit) {
         g_previewX = g_W - PREVIEW_W - 18;
@@ -712,6 +716,107 @@ static void DrawDefocusShape(HDC dc, int x, int axisY, int tipY, int type,
     FillSourceShape(dc, x, axisY, tipY, type, cc);
 }
 
+static void BlurredShapeDraw(HDC dc, int x, int axisY, int tipY, int type, COLORREF col,
+                             double blurPx, double alpha, COLORREF bg) {
+    if (alpha <= 0.005) return;
+    int h = abs(tipY - axisY);
+    if (h < 3) return;
+    if (blurPx < 0.6) {
+        FillSourceShape(dc, x, axisY, tipY, type, blendc(bg, col, alpha));
+        return;
+    }
+    int w = (int)(h * 0.62);
+    if (w < 6) w = 6;
+    int pad = (int)(blurPx * 1.9) + 10;
+    int left = x - w - pad, right = x + w + pad;
+    int ytop = tipY < axisY ? tipY : axisY;
+    int ybot = tipY < axisY ? axisY : tipY;
+    int top = ytop - pad, bot = ybot + pad;
+    int bw = right - left, bh = bot - top;
+    if (bw < 4 || bh < 4 || bw > 520 || bh > 520) return;
+
+    BITMAPINFO bmi;
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = bw;
+    bmi.bmiHeader.biHeight = -bh;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!bmp || !bits) return;
+    HDC mdc = CreateCompatibleDC(dc);
+    HGDIOBJ ob = SelectObject(mdc, bmp);
+    ZeroMemory(bits, (size_t)bw * bh * 4);
+    SetViewportOrgEx(mdc, -left, -top, NULL);
+    FillSourceShape(mdc, x, axisY, tipY, type, RGB(255, 255, 255));
+
+    int n = bw * bh;
+    float *a = (float *)malloc(sizeof(float) * n);
+    float *tmp = (float *)malloc(sizeof(float) * n);
+    if (a && tmp) {
+        unsigned char *bb = (unsigned char *)bits;
+        for (int i = 0; i < n; i++) a[i] = bb[i * 4 + 1] > 0 ? 1.0f : 0.0f;
+        int rad = (int)(blurPx * 0.55);
+        if (rad < 1) rad = 1;
+        if (rad > 80) rad = 80;
+        for (int pass = 0; pass < 3; pass++) {
+            for (int y = 0; y < bh; y++) {
+                double sum = 0;
+                int cnt = 0;
+                float *row = a + y * bw;
+                for (int x2 = 0; x2 <= rad && x2 < bw; x2++) { sum += row[x2]; cnt++; }
+                for (int x2 = 0; x2 < bw; x2++) {
+                    tmp[y * bw + x2] = (float)(sum / cnt);
+                    int add = x2 + rad + 1;
+                    if (add < bw) { sum += row[add]; cnt++; }
+                    int rem = x2 - rad;
+                    if (rem >= 0) { sum -= row[rem]; cnt--; }
+                }
+            }
+            for (int x2 = 0; x2 < bw; x2++) {
+                double sum = 0;
+                int cnt = 0;
+                for (int y = 0; y <= rad && y < bh; y++) { sum += tmp[y * bw + x2]; cnt++; }
+                for (int y = 0; y < bh; y++) {
+                    a[y * bw + x2] = (float)(sum / cnt);
+                    int add = y + rad + 1;
+                    if (add < bh) { sum += tmp[add * bw + x2]; cnt++; }
+                    int rem = y - rad;
+                    if (rem >= 0) { sum -= tmp[rem * bw + x2]; cnt--; }
+                }
+            }
+        }
+        float amax = 0;
+        for (int i = 0; i < n; i++) if (a[i] > amax) amax = a[i];
+        if (amax > 0.0001f) { float inv = 1.0f / amax; for (int i = 0; i < n; i++) a[i] *= inv; }
+        unsigned char *out = (unsigned char *)bits;
+        int cr = GetRValue(col), cg = GetGValue(col), cb = GetBValue(col);
+        int br = GetRValue(bg), bgc = GetGValue(bg), bbg = GetBValue(bg);
+        for (int i = 0; i < n; i++) {
+            double al = clampd((double)a[i] * alpha, 0.0, 1.0);
+            out[i * 4 + 0] = (unsigned char)(cb * al + bbg * (1.0 - al) + 0.5);
+            out[i * 4 + 1] = (unsigned char)(cg * al + bgc * (1.0 - al) + 0.5);
+            out[i * 4 + 2] = (unsigned char)(cr * al + br * (1.0 - al) + 0.5);
+            out[i * 4 + 3] = 0;
+        }
+        /* 目标 DC 有 supersample 世界变换；先复位为恒等变换，再用设备像素坐标 Blt */
+        SetViewportOrgEx(mdc, 0, 0, NULL);
+        SaveDC(dc);
+        SetGraphicsMode(dc, GM_ADVANCED);
+        ModifyWorldTransform(dc, NULL, MWT_IDENTITY);
+        StretchBlt(dc, left * SUPERSAMPLE, top * SUPERSAMPLE,
+                   bw * SUPERSAMPLE, bh * SUPERSAMPLE, mdc, 0, 0, bw, bh, SRCCOPY);
+        RestoreDC(dc, -1);
+    }
+    if (a) free(a);
+    if (tmp) free(tmp);
+    SelectObject(mdc, ob);
+    DeleteDC(mdc);
+    DeleteObject(bmp);
+}
+
 static void DrawScreen(HDC dc, Calc c, int focused) {
     int sx = X2S(g_screenX);
     int sh = (int)(9.0 * g_scale);
@@ -745,28 +850,8 @@ static void DrawScreen(HDC dc, Calc c, int focused) {
     else if (c.state == 2)
         DrawStrC(dc, sx, top - 27, L"无实像", RGB(148, 163, 184), g_fSmall);
 
-    if (c.state == 1) {
-        double d = g_screenX - g_lensX;
-        double blurCm = g_lensR * fabs(d - c.v) / (fabs(c.v) > 0.05 ? fabs(c.v) : 0.05);
-        if (blurCm > 30.0) blurCm = 30.0;
-        double blurPx = blurCm * g_scale;
-        double q = blurCm / (2.0 * g_lensR);
-        double atten = 1.0 / (1.0 + q * q);
-        if (atten < 0.05) atten = 0.05;
-        int tipY = g_axisY - (int)(c.hi * g_scale);
-        /* 溢出光屏的柔光晕 */
-        SaveDC(dc);
-        IntersectClipRect(dc, sx - 48, top - 26, sx + 48, bot + 26);
-        DrawDefocusShape(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 3,
-                         blurPx + 2.0, atten * 0.38, RGB(246, 248, 251));
-        RestoreDC(dc, -1);
-        /* 光屏面上截取的像 */
-        SaveDC(dc);
-        IntersectClipRect(dc, sx - 9, top, sx + 9, bot);
-        DrawDefocusShape(dc, sx, g_axisY, tipY, g_srcType, RGB(13, 148, 136), 4,
-                         blurPx, atten, RGB(255, 255, 255));
-        RestoreDC(dc, -1);
-    }
+    /* 光屏板上不再绘制投影效果，成像只在“光屏预览”中显示可开关 */
+    (void)focused;
 }
 
 static void DrawPreview(HDC dc, Calc c, int focused) {
@@ -811,20 +896,23 @@ static void DrawPreview(HDC dc, Calc c, int focused) {
     if (c.state == 1) {
         double d = g_screenX - g_lensX;
         double blurCm = g_lensR * fabs(d - c.v) / (fabs(c.v) > 0.05 ? fabs(c.v) : 0.05);
-        if (blurCm > 30.0) blurCm = 30.0;
-        /* 光屏高 18cm：小像放大到屏高约 77%，大像按真实比例溢出裁切 */
+        if (blurCm > 12.0) blurCm = 12.0;
         double pxPerCm;
         if (fabs(c.hi) < 7.2 && fabs(c.hi) > 0.1)
             pxPerCm = (double)sh2 * 0.40 / fabs(c.hi);
         else
             pxPerCm = (double)sh2 / 18.0;
-        double blurPx = blurCm * pxPerCm;
-        double q = blurCm / (2.0 * g_lensR);
-        double atten = 1.0 / (1.0 + q * q);
-        if (atten < 0.05) atten = 0.05;
         int cy = sy0 + sh2 / 2;
         int baseY = cy;
         int tipY = cy - (int)(c.hi * pxPerCm);
+        double imgH = fabs((double)(tipY - baseY));
+        double blurPx = blurCm * pxPerCm;
+        double maxBlur = imgH * 0.35;
+        if (maxBlur > (double)sh2 * 0.35) maxBlur = (double)sh2 * 0.35;
+        if (blurPx > maxBlur) blurPx = maxBlur;
+        double q = blurCm / (3.0 * g_lensR);
+        double atten = 1.0 / (1.0 + q * q);
+        if (atten < 0.45) atten = 0.45;
         int drawX = sx0 + sw / 2;
         if (g_srcType == 0) {
             int hh = abs(tipY - baseY);
@@ -836,14 +924,14 @@ static void DrawPreview(HDC dc, Calc c, int focused) {
         /* 1) 先画溢出光屏的柔和光晕（落在面板上） */
         SaveDC(dc);
         IntersectClipRect(dc, bx + 1, by + 1, bx + bw - 1, by + bh - 1);
-        DrawDefocusShape(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 4,
-                         blurPx, atten * 0.42, RGB(248, 250, 252));
+        BlurredShapeDraw(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136),
+                         blurPx, atten * 0.55, RGB(248, 250, 252));
         RestoreDC(dc, -1);
         /* 2) 重画白色屏面，再把光屏范围内截取的像画上去 */
         RoundBox(dc, scr, 2, RGB(255, 255, 255), RGB(203, 213, 225), 1);
         SaveDC(dc);
         IntersectClipRect(dc, scr.left + 1, scr.top + 1, scr.right - 1, scr.bottom - 1);
-        DrawDefocusShape(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136), 5,
+        BlurredShapeDraw(dc, drawX, baseY, tipY, g_srcType, RGB(13, 148, 136),
                          blurPx, atten, RGB(255, 255, 255));
         RestoreDC(dc, -1);
     } else if (c.state == 2) {
@@ -1004,6 +1092,10 @@ static void DrawBottom(HDC dc) {
     RoundBox(dc, g_btnSource, 8, RGB(255, 255, 255), RGB(203, 213, 225), 1);
     DrawStrC(dc, (g_btnSource.left + g_btnSource.right) / 2, g_btnSource.top + 7,
         g_srcType == 0 ? L"光源：F" : L"光源：箭头", RGB(71, 85, 105), g_fBold);
+    RoundBox(dc, g_btnScreen, 8, g_showScreen ? RGB(255, 255, 255) : RGB(226, 232, 240),
+             RGB(203, 213, 225), 1);
+    DrawStrC(dc, (g_btnScreen.left + g_btnScreen.right) / 2, g_btnScreen.top + 7,
+        g_showScreen ? L"光屏：开" : L"光屏：关", RGB(71, 85, 105), g_fBold);
 
     int x0 = g_slider.left, x1 = g_slider.right;
     int cy = (g_slider.top + g_slider.bottom) / 2;
@@ -1059,7 +1151,7 @@ static void DrawToast(HDC dc) {
 static void DrawTitle(HDC dc) {
     DrawStr(dc, 24, 14, L"凸透镜成像模拟器", RGB(15, 23, 42), g_fTitle);
     DrawStr(dc, 26, 46, L"薄透镜公式  1/f = 1/u + 1/v　·　拖动探究", RGB(100, 116, 139), g_fSmall);
-    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.4.0", RGB(148, 163, 184), g_fSmall);
+    DrawStrR(dc, g_W - 24, 24, L"初中物理 · 光学实验　v1.4.1", RGB(148, 163, 184), g_fSmall);
 }
 
 static void DrawAll(HDC dc) {
@@ -1067,7 +1159,7 @@ static void DrawAll(HDC dc) {
 
     Calc c = Compute();
     int focused = 0;
-    if (c.state == 1) {
+    if (c.state == 1 && g_showScreen) {
         double d = g_screenX - g_lensX;
         focused = (fabs(d - c.v) <= 0.3 && fabs(c.hi) <= 9.0);
     }
@@ -1084,7 +1176,7 @@ static void DrawAll(HDC dc) {
     if (g_showNormal && g_showRays) DrawNormals(dc, c);
     if (g_showRays) DrawRays(dc, c);
     DrawObject(dc);
-    DrawScreen(dc, c, focused);
+    if (g_showScreen) DrawScreen(dc, c, focused);
     DrawImage(dc, c, focused);
     RestoreDC(dc, -1);
 
@@ -1212,6 +1304,7 @@ static void ShowHelp(void) {
         L"• N：法线；G：辅助线；S：切换光源形状（F / 箭头）；P：光屏预览\n"
         L"• 右上角“光屏预览”悬浮窗：可拖标题栏移动，显示光屏上的像\n"
         L"• 右上角“显示选项”可关闭/重新打开“光屏预览浮窗”\n"
+        L"• 底部“光屏：开/关”按钮：显示或隐藏光屏（光屏板不再直接画像，成像看预览窗）\n"
         L"• F11：全屏（Esc 退出）；R：重置实验\n"
         L"• “复制图像”或 Ctrl+C：把当前画面复制到剪贴板，方便粘贴到作业/PPT\n\n"
         L"采用薄透镜近轴近似；法线按薄透镜模型画为垂直于透镜平面的方向。\n"
@@ -1351,6 +1444,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (PtInRect(&g_btnSource, p)) {
             g_srcType = !g_srcType;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (PtInRect(&g_btnScreen, p)) {
+            g_showScreen = !g_showScreen;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
